@@ -5,7 +5,7 @@ import queue
 import sys
 import threading
 
-VERSION = "0.2.0"          # 唯一版本真源：构建 / 界面 / MCP / 测试都从这里读
+VERSION = "0.2.1"          # 唯一版本真源：构建 / 界面 / MCP / 测试都从这里读
 APP_NAME = "抖音收藏整理"
 MCP_SERVER_NAME = "douyin-fav-sync"
 EXE_NAME = "抖音收藏整理.exe"
@@ -166,8 +166,9 @@ def build_ai_patch_prompt(gaps, project_dir=""):
         lines.append(f"项目目录：{project_dir}")
     lines += [
         "目标文件：work/merged_ai.jsonl（AI 判定与核心内容归纳）、"
-        "work/concepts_merged.json（概念标引）、work/intros_100.json（百字介绍）、"
-        "work/transcripts/（语音转写）",
+        "work/transcripts/（缺失视频可先跑 transcribe_videos.py 语音转写）、"
+        "work/intros_100.json + work/intro_meta.json + work/intro_pending.json（百字介绍）、"
+        "work/concepts_merged.json（概念标引）",
         "",
         "待加工明细：",
     ]
@@ -188,8 +189,16 @@ def build_ai_patch_prompt(gaps, project_dir=""):
             lines.append(f"   作品：{link}")
     lines += [
         "",
-        "补齐完成后，请在项目目录依次执行 make_tables.py、gen_obsidian.py、"
-        "audit_obsidian.py，然后回到客户端点「刷新数据」核对状态，或点「导出文件夹」写出新交付批次。",
+        "规范与收口：",
+        "1. 语音转写：若缺语音转写，可先在项目目录执行 `transcribe_videos.py`（或 `--ids-file` 指定条目）。",
+        "2. 百字介绍：使用 `write_intros.py --prepare` 生成任务、`write_intros.py --apply <batch.json>` 写回、"
+        "`write_intros.py --audit` 校验质量门；正文严格 90–120 字简体中文，不得修改「核心内容归纳」。",
+        "3. 来源口径：区分 `transcript`（有效转写，先用标题/文案校正专名）、`transcript_partial`"
+        "（部分转写，只写已覆盖部分）、`caption`（图集或无效转写，依据标题与文案写，不编造）；"
+        "文案不足以支撑 90–120 字的条目登记到 `work/intro_pending.json`，不强写。",
+        "4. 重建交付：补齐后在项目目录执行 `rebuild_deliverables.py`（自动依次执行 `write_intros.py --audit`、"
+        "`make_tables.py`、`gen_obsidian.py`、`audit_obsidian.py`），然后回到客户端点「刷新数据」核对状态，"
+        "或点「导出文件夹」写出新交付批次。",
     ]
     return "\n".join(lines)
 

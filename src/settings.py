@@ -9,7 +9,8 @@ from tkinter import messagebox
 import config
 import detect
 import mcp_config as mcpcfg
-from common import APP_NAME, VERSION, DeferredCall
+import pipeline
+from common import APP_NAME, VERSION, DeferredCall, data_dir
 from ui_kit import (
     ACCENT, BG, BORDER, CARD, CARD_LINE, CYAN, ERR, MUTED, PANEL, SURFACE, TEXT, WARN,
     CapsuleButton, CheckBox, RoundedEntry, Tooltip, apply_icon, apply_theme,
@@ -70,16 +71,18 @@ class Settings:
 
         self._label(src, 0, "项目目录")
         self.project = self._entry(src, 0)
+        self.project.grid(columnspan=2)
         Tooltip(self.project.entry, self.project.get, font=self.font_small)
-        self._btn(src, 0, "自动发现", self.autodetect, width=84, col=2)
-        self._btn(src, 0, "浏览…", self.pick_project, width=84, col=3, padx=(8, 0))
+        self._btn(src, 0, "自动发现", self.autodetect, width=80, col=3)
+        self._btn(src, 0, "浏览…", self.pick_project, width=80, col=4, padx=(8, 0))
         self._hint(src, 1, "需包含 extract_favorites.py 与 .venv")
 
         self._label(src, 2, "抖音账号")
         self.account = self._entry(src, 2)
-        self._btn(src, 2, "查看完整", self.show_account, width=84, col=2)
-        self._btn(src, 2, "重新校验", self.reverify, width=84, col=3, padx=(8, 0))
-        self._hint(src, 3, "采集后核对 sec_uid；不一致会中止，不重建知识库")
+        self.relogin_btn = self._btn(src, 2, "扫码续登", self.refresh_cookie, width=80, col=2, padx=(0, 8))
+        self._btn(src, 2, "查看完整", self.show_account, width=80, col=3)
+        self._btn(src, 2, "重新校验", self.reverify, width=80, col=4, padx=(8, 0))
+        self._hint(src, 3, "采集后核对 sec_uid；不一致会中止，不重建知识库（过期可点「扫码续登」）")
 
         # ---- 知识库
         kb_card, kb = _card(f, "知识库", (family, 11, "bold"), self.font_small, "可选")
@@ -195,7 +198,7 @@ class Settings:
 
     def _hint(self, parent, row, text):
         tk.Label(parent, text=text, font=self.font_small, bg=CARD, fg=MUTED,
-                 anchor="w", justify="left").grid(row=row, column=1, columnspan=3,
+                 anchor="w", justify="left").grid(row=row, column=1, columnspan=4,
                                                    sticky="w", padx=(14, 0),
                                                    pady=(0, 12))
 
@@ -312,6 +315,8 @@ class Settings:
                     self._scan_done(payload)
                 elif kind == "test":
                     self._test_done(payload)
+                elif kind == "relogin":
+                    self._relogin_done(*payload)
         except queue.Empty:
             pass
         except tk.TclError:
@@ -368,6 +373,66 @@ class Settings:
     def reverify(self):
         import setup_env
         setup_env.open(self.root, on_done=self.reload)
+
+    def refresh_cookie(self):
+        if self.busy:
+            return
+        project = self.project.get().strip()
+        py = detect.resolve_python(project, self.cfg.get("python", ""))
+        if not detect.is_project_dir(project) or not py:
+            self.set_state("请先配置正确的项目目录与 .venv 解释器", ERR)
+            return
+        script = detect.find_cookie_refresh_script(project)
+        if not script:
+            self.set_state("当前项目未提供扫码续登脚本（cdp_cookie_tieniu.py），请在项目里手动更新 Cookie", WARN)
+            return
+        self.busy = True
+        self.relogin_btn.configure(state="disabled", text="续登中…")
+        self.set_state("正在启动独立浏览器窗口，请在弹出窗口中完成抖音扫码登录…")
+
+        def work():
+            r_login = pipeline.run_script(
+                py, script, [], project,
+                os.path.join(data_dir(), "_cookie_refresh.log"), timeout=930)
+            r_probe, info = None, {}
+            if r_login.get("code") == 0:
+                r_probe = pipeline.run_script(
+                    py, os.path.join(project, "probe_account.py"), [], project,
+                    os.path.join(data_dir(), "_probe.log"))
+                info = pipeline.scan_stdout(r_probe.get("lines") or [])
+            self._scan_q.put(("relogin", (r_login, r_probe, info)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _relogin_done(self, r_login, r_probe, info):
+        self.busy = False
+        self.relogin_btn.configure(state="normal", text="扫码续登")
+        if r_login.get("code") != 0:
+            tail = " / ".join((r_login.get("lines") or [])[-2:])
+            self.set_state(f"扫码续登未完成：{tail or r_login.get('error') or '请重试'}", ERR)
+            return
+        acct = (info or {}).get("account") or {}
+        got = (acct.get("sec_uid") or "").strip()
+        expect = (self.cfg.get("expect_sec_uid") or "").strip()
+        if not r_probe or r_probe.get("code") != 0 or not got:
+            self.set_state("扫码已完成，但校验账号失败；请点「重新校验」确认登录态", WARN)
+            self.refresh_state()
+            return
+        if expect and got != expect:
+            nick = acct.get("nickname") or detect.mask_sec_uid(got)
+            self.set_state(
+                f"扫码账号「{nick}」与当前设置不一致，请改用目标账号重扫或点「重新校验」更换账号",
+                ERR,
+            )
+            return
+        nick = acct.get("nickname") or detect.mask_sec_uid(got)
+        self.set_state(f"扫码续登并校验通过：{nick}", CYAN)
+        self._status_call.run()
+        if self.on_done:
+            try:
+                self.on_done()
+            except Exception:
+                pass
 
     def _dirty(self):
         return (self.project.get().strip() != (self.cfg.get("project_dir") or "")

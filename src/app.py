@@ -151,6 +151,7 @@ def cli(argv):
     ap.add_argument("--from", dest="frm", default="")
     ap.add_argument("--to", dest="to", default="")
     ap.add_argument("--project", default="")
+    ap.add_argument("--force-rebuild", action="store_true", help="即使无新增/无取消也强制重建交付")
     a = ap.parse_args(argv)
 
     if a.status:
@@ -167,7 +168,8 @@ def cli(argv):
         return 0 if r.get("ok") else 1
     if a.sync:
         r = engine.safe_call(engine.sync, a.dest, a.frm, a.to,
-                             lambda e: None, _progress, None, a.project or None)
+                             lambda e: None, _progress, None, a.project or None,
+                             not a.force_rebuild)
         out(r)
         return 0 if r.get("ok") else 1
     if a.retry:

@@ -5,6 +5,7 @@
 用法: python tests/verify_matrix.py
 """
 import datetime as dt
+import json
 import os
 import shutil
 import sys
@@ -115,10 +116,50 @@ def main():
             os.path.join(r3["batch_path"], engine.STATE_NAME), encoding="utf-8").read().lower())
 
         os.environ["FAKE_SEC"] = "OTHER-ACCOUNT"
+        prev_raw = open(os.path.join(project, "output", "favorites_raw.json"), encoding="utf-8").read()
         r4 = engine.sync(os.path.join(tmp, "out3"))
         check("账号不符被拒", not r4.get("ok") and "账号不符" in r4.get("error", ""), r4.get("error", ""))
         check("账号不符时不写交付清单", not os.path.isfile(os.path.join(
             r4.get("batch_path", ""), manifest.REPORT_NAME)))
+        check("账号不符时无损还原 favorites_raw.json",
+              open(os.path.join(project, "output", "favorites_raw.json"), encoding="utf-8").read() == prev_raw)
+        check("账号不符时隔离错误快照到 wrong_account_snapshot",
+              any(n.startswith("wrong_account_snapshot_") for n in os.listdir(os.path.join(project, "work"))))
+
+        # 无变动短路：raw 与 rows_merged ID 集合一致且 0 新增 0 取消时，不写重复批次目录
+        os.environ["FAKE_SEC"] = _fixture.SEC
+        unch_proj, _ = _fixture.make_project(os.path.join(tmp, "unchanged"))
+        unch_kb = _fixture.make_kb(os.path.join(tmp, "unchanged-kb"))
+        with open(os.path.join(unch_proj, "work", "rows_merged.json"), "w", encoding="utf-8") as f:
+            json.dump(_fixture.ROWS, f, ensure_ascii=False)
+        with open(os.path.join(unch_proj, "work", "concepts_merged.json"), "w", encoding="utf-8") as f:
+            json.dump({"1001": ["提示词工程"], "1002": ["绘图"], "1005": ["旧概念"]}, f, ensure_ascii=False)
+        with open(os.path.join(unch_proj, "extract_favorites.py"), "w", encoding="utf-8") as f:
+            f.write(
+                '# -*- coding: utf-8 -*-\n'
+                'import json, os, sys\n'
+                f'print("[self-profile] 账号: 测试账号  sec_uid: {_fixture.SEC}", flush=True)\n'
+                'print("[collect] 第 1 页完成, 累计 5 条", flush=True)\n'
+                'print("[collect] 共获取 5 条收藏", flush=True)\n'
+                'json.dump([{"aweme_id": str(1001 + i)} for i in range(5)], '
+                'open("output/favorites_raw.json", "w", encoding="utf-8"))\n'
+                'sys.exit(0)\n'
+            )
+        with open(os.path.join(unch_proj, "weekly_prepare.py"), "w", encoding="utf-8") as f:
+            f.write('import sys\nprint("发现新增 0 条")\nsys.exit(10)\n')
+        unch_cfg_bak = os.environ["DYSYNC_SETTINGS"]
+        os.environ["DYSYNC_SETTINGS"] = _fixture.configure(os.path.join(tmp, "unchanged-cfg"), unch_proj, unch_kb)
+        unch_dest = os.path.join(tmp, "out-unchanged")
+        ru = engine.sync(unch_dest)
+        check("0 新增 0 取消触发无变动短路",
+              ru.get("ok") is True and ru.get("unchanged") is True and not ru.get("batch_path"),
+              str(ru)[:220])
+        check("无变动短路不在交付目录残留重复批次", os.listdir(unch_dest) == [], str(os.listdir(unch_dest)))
+        ru_force = engine.sync(unch_dest, skip_if_unchanged=False)
+        check("强制重建参数可绕过无变动短路",
+              ru_force.get("ok") is True and bool(ru_force.get("batch_path")) and not ru_force.get("unchanged"),
+              str(ru_force)[:220])
+        os.environ["DYSYNC_SETTINGS"] = unch_cfg_bak
 
         os.environ["FAKE_SEC"] = _fixture.SEC
         print("== 条数下限已移除（2026-11-18 裁决）：低条数不再拦截 ==")

@@ -38,7 +38,7 @@ class Setup:
         root.configure(bg=BG)
         apply_icon(root)
         apply_theme(root)
-        center(root, 690, 444)
+        center(root, 760, 444)
 
         f = tk.Frame(root, bg=BG, padx=22, pady=18)
         f.pack(fill="both", expand=True)
@@ -55,13 +55,13 @@ class Setup:
             row=0, column=0, sticky="w", pady=(0, 10))
         self.project = RoundedEntry(card, font=font_main, path=True, path_font=font_small,
                                     panel_bg=CARD)
-        self.project.grid(row=0, column=1, sticky="ew", padx=(12, 8), pady=(0, 10))
+        self.project.grid(row=0, column=1, columnspan=2, sticky="ew", padx=(12, 8), pady=(0, 10))
         self.project.insert(0, self.cfg.get("project_dir", ""))
         self.scan_btn = CapsuleButton(card, text="自动发现", command=self.autodetect,
                                       width=82, height=36, font=font_small, bg=CARD)
-        self.scan_btn.grid(row=0, column=2, padx=(0, 6), pady=(0, 10))
+        self.scan_btn.grid(row=0, column=3, padx=(0, 6), pady=(0, 10))
         CapsuleButton(card, text="浏览…", command=self.pick_project, width=68, height=36,
-                      font=font_small, bg=CARD).grid(row=0, column=3, pady=(0, 10))
+                      font=font_small, bg=CARD).grid(row=0, column=4, pady=(0, 10))
 
         tk.Label(card, text="抖音账号", font=font_main, bg=CARD, fg=MUTED).grid(
             row=1, column=0, sticky="w", pady=(0, 4))
@@ -69,29 +69,31 @@ class Setup:
         self.account.grid(row=1, column=1, sticky="ew", padx=(12, 8), pady=(0, 4))
         self.account.insert(0, self.cfg.get("expect_nickname", ""))
         self.account.set_readonly(True)
+        self.relogin_btn = CapsuleButton(card, text="扫码续登", command=self.refresh_cookie,
+                                         width=82, height=36, font=font_small, bg=CARD)
+        self.relogin_btn.grid(row=1, column=2, padx=(0, 6), pady=(0, 4))
         self.verify_btn = CapsuleButton(card, text="校验账号", command=self.probe, width=82,
                                         height=36, font=font_small, bg=CARD)
-        self.verify_btn.grid(row=1, column=2, padx=(0, 6), pady=(0, 4))
+        self.verify_btn.grid(row=1, column=3, padx=(0, 6), pady=(0, 4))
         CapsuleButton(card, text="采用", command=self.adopt, width=68, height=36,
-                      font=font_small, bg=CARD).grid(row=1, column=3, pady=(0, 4))
-        tk.Label(card, text="请先校验账号，再点采用", font=font_small, bg=CARD, fg=MUTED,
-                 anchor="w").grid(row=2, column=1, columnspan=3, sticky="w",
-                                  padx=(12, 0), pady=(0, 10))
+                      font=font_small, bg=CARD).grid(row=1, column=4, pady=(0, 4))
+        tk.Label(card, text="请先校验账号，再点采用（Cookie 过期可点「扫码续登」）",
+                 font=font_small, bg=CARD, fg=MUTED, anchor="w").grid(
+            row=2, column=1, columnspan=4, sticky="w", padx=(12, 0), pady=(0, 10))
 
         tk.Label(card, text="知识库", font=font_main, bg=CARD, fg=MUTED).grid(
             row=3, column=0, sticky="w", pady=(0, 12))
         self.kb = RoundedEntry(card, font=font_main, path=True, path_font=font_small,
                                panel_bg=CARD)
-        self.kb.grid(row=3, column=1, sticky="ew", padx=(12, 8), pady=(0, 12))
+        self.kb.grid(row=3, column=1, columnspan=3, sticky="ew", padx=(12, 8), pady=(0, 12))
         self.kb.insert(0, self.cfg.get("kb_dir", ""))
         CapsuleButton(card, text="浏览…", command=self.pick_kb, width=68, height=36,
-                      font=font_small, bg=CARD).grid(row=3, column=2, columnspan=2,
-                                                     sticky="e", pady=(0, 12))
+                      font=font_small, bg=CARD).grid(row=3, column=4, sticky="e", pady=(0, 12))
 
         obs = detect.obsidian_info(self.cfg.get("obsidian_exe", ""))
         self.obsidian = obs
         kb_row = tk.Frame(card, bg=CARD)
-        kb_row.grid(row=4, column=0, columnspan=4, sticky="ew")
+        kb_row.grid(row=4, column=0, columnspan=5, sticky="ew")
         self.kb_switch = CheckBox(kb_row,
                                   value=bool(self.cfg.get("kb_enabled", True)) and obs["installed"],
                                   bg=CARD)
@@ -156,6 +158,8 @@ class Setup:
         threading.Thread(target=work, daemon=True).start()
 
     def _cancel_poll(self, _e=None):
+        if _e is not None and getattr(_e, "widget", None) is not self.root:
+            return
         try:
             if getattr(self, "_poll_job", None):
                 self.root.after_cancel(self._poll_job)
@@ -171,6 +175,8 @@ class Setup:
                     self._scan_done(payload)
                 elif kind == "probe":
                     self._probe_done(*payload)
+                elif kind == "relogin":
+                    self._relogin_done(payload)
         except queue.Empty:
             pass
         except tk.TclError:
@@ -256,6 +262,42 @@ class Setup:
             return
         tail = " / ".join((r.get("lines") or [])[-2:])
         self.set_state(f"校验失败：{tail or 'Cookie 可能已失效'}", ERR)
+
+    def refresh_cookie(self):
+        if self.busy:
+            return
+        project = self.project.get().strip()
+        py = detect.resolve_python(project, self.cfg.get("python", ""))
+        if not detect.is_project_dir(project) or not py:
+            self.set_state("先选对项目目录（需要 .venv 里的解释器）", ERR)
+            return
+        script = detect.find_cookie_refresh_script(project)
+        if not script:
+            self.set_state("当前项目未提供扫码续登脚本（cdp_cookie_tieniu.py），请在项目里手动更新 Cookie", WARN)
+            return
+        self.busy = True
+        self.relogin_btn.configure(state="disabled", text="续登中…")
+        self.verify_btn.configure(state="disabled")
+        self.set_state("正在启动独立浏览器窗口，请在弹出窗口中完成抖音扫码登录…")
+
+        def work():
+            log = os.path.join(data_dir(), "_cookie_refresh.log")
+            r = pipeline.run_script(py, script, [], project, log, timeout=930)
+            self._scan_q.put(("relogin", r))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _relogin_done(self, r):
+        self.busy = False
+        self.relogin_btn.configure(state="normal", text="扫码续登")
+        self.verify_btn.configure(state="normal", text="校验账号")
+        if r.get("code") == 0:
+            self.set_state("扫码续登完成，正在自动校验账号…", CYAN)
+            self.refresh()
+            self.probe()
+            return
+        tail = " / ".join((r.get("lines") or [])[-2:])
+        self.set_state(f"扫码续登未完成：{tail or r.get('error') or '请重试'}", ERR)
 
     def adopt(self):
         if not self.probed.get("sec_uid"):

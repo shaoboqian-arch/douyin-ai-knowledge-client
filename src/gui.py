@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, font as tkfont, messagebox, ttk
 
 import config
+import detect
 import engine
 import manifest
 import settings as settings_ui
@@ -94,7 +95,10 @@ class App:
         self.env_ready = False
         self.rows_ok = False
         self.rows_mtime = ""
+        self.rows_mtime_ts = 0.0
         self._env_seq = 0
+        self._restored_stale = False
+        self._panel_source = ""
         self.last_batch = ""
         # 日期范围提示的预检要读全量 rows + 转写稿，放后台线程，别卡住窗口（F-3）。
         # with_args 让回调知道这份结果对应哪段日期，供点击动作复用。
@@ -476,8 +480,35 @@ class App:
         win.configure(bg=BG)
         win.minsize(640, 420)
         apply_icon(win)
-        center(win, 760, 560)
-        win.bind("<Escape>", lambda _e: win.destroy())
+        project = config.load().get("project_dir", "")
+        tr_ids = [str(it.get("作品ID") or "").strip() for it in self.gaps
+                  if str(it.get("作品ID") or "").strip() and "语音转写" in str(it.get("原因") or "")]
+        has_tr = bool(tr_ids and detect.find_transcribe_script(project))
+        win_w = 840 if has_tr else 760
+        center(win, win_w, 560)
+        tr_cancel = threading.Event()
+        tr_q = queue.Queue()
+        tr_busy = {"on": False}
+        tr_job = {"id": None}
+
+        def _cleanup_tr(_e=None):
+            if _e is not None and getattr(_e, "widget", None) is not win:
+                return
+            tr_cancel.set()
+            if tr_job["id"]:
+                try:
+                    win.after_cancel(tr_job["id"])
+                except (tk.TclError, ValueError):
+                    pass
+                tr_job["id"] = None
+
+        def _close_win():
+            _cleanup_tr()
+            win.destroy()
+
+        win.bind("<Escape>", lambda _e: _close_win())
+        win.protocol("WM_DELETE_WINDOW", _close_win)
+        win.bind("<Destroy>", _cleanup_tr, add="+")
         f = tk.Frame(win, bg=BG, padx=18, pady=14)
         f.pack(fill="both", expand=True)
         f.columnconfigure(0, weight=1)
@@ -514,12 +545,12 @@ class App:
         dlg_state.grid(row=0, column=0, sticky="w", padx=(0, 8))
 
         def copy_ai():
-            project = config.load().get("project_dir", "")
-            prompt = build_ai_patch_prompt(self.gaps, project)
+            cur_project = config.load().get("project_dir", "")
+            prompt = build_ai_patch_prompt(self.gaps, cur_project)
             try:
                 win.clipboard_clear()
                 win.clipboard_append(prompt)
-                dlg_state.configure(text="已复制 AI 补齐指令")
+                dlg_state.configure(text="已复制 AI 补齐指令", fg=CYAN)
                 self.set_state("AI 补齐指令已复制", CYAN)
             except tk.TclError:
                 pass
@@ -528,25 +559,92 @@ class App:
             try:
                 win.clipboard_clear()
                 win.clipboard_append("\n".join(lines))
-                dlg_state.configure(text="已复制待加工清单")
+                dlg_state.configure(text="已复制待加工清单", fg=CYAN)
                 self.set_state("待加工清单已复制", CYAN)
             except tk.TclError:
                 pass
 
         def open_work():
-            project = config.load().get("project_dir", "")
-            p = os.path.join(project, "work") if project else ""
+            cur_project = config.load().get("project_dir", "")
+            p = os.path.join(cur_project, "work") if cur_project else ""
             if p and os.path.isdir(p):
                 os.startfile(p)
 
+        tr_btn = None
+
+        def _poll_tr():
+            tr_job["id"] = None
+            try:
+                while True:
+                    kind, payload = tr_q.get_nowait()
+                    if kind == "line":
+                        s = (payload or "").strip()
+                        if s:
+                            dlg_state.configure(
+                                text=(s if len(s) <= 44 else s[:41] + "…"), fg=MUTED)
+                    elif kind == "done":
+                        tr_busy["on"] = False
+                        if tr_btn is not None:
+                            tr_btn.configure(state="normal", text="转写缺失视频")
+                        if payload.get("ok"):
+                            dlg_state.configure(text="转写完成，正在刷新数据…", fg=CYAN)
+                            self.set_state("缺失视频转写完成，正在刷新数据…", CYAN)
+                            self.refresh_data()
+                        else:
+                            err = payload.get("error") or "转写未完成"
+                            dlg_state.configure(text=err[:60], fg=ERR)
+                            self.set_state(err, ERR)
+            except queue.Empty:
+                pass
+            except tk.TclError:
+                return
+            if tr_busy["on"]:
+                try:
+                    if win.winfo_exists():
+                        tr_job["id"] = win.after(120, _poll_tr)
+                except tk.TclError:
+                    pass
+
+        def run_transcribe():
+            if tr_busy["on"]:
+                return
+            if self.busy:
+                dlg_state.configure(text="主界面正在执行同步，请稍后再转写", fg=WARN)
+                return
+            tr_busy["on"] = True
+            tr_cancel.clear()
+            if tr_btn is not None:
+                tr_btn.configure(state="disabled", text="转写中…")
+            dlg_state.configure(text=f"正在转写 {len(tr_ids)} 条缺失视频…", fg=MUTED)
+
+            def work():
+                res = engine.safe_call(
+                    engine.transcribe_missing, tr_ids,
+                    on_line=lambda ln: tr_q.put(("line", ln)),
+                    cancel=tr_cancel,
+                    project_dir=project)
+                tr_q.put(("done", res))
+
+            threading.Thread(target=work, daemon=True).start()
+            tr_job["id"] = win.after(120, _poll_tr)
+
+        col = 1
         CapsuleButton(row, text="复制 AI 指令", command=copy_ai, primary=True, width=116,
-                      height=32, font=self.font_small).grid(row=0, column=1, padx=(0, 8))
+                      height=32, font=self.font_small).grid(row=0, column=col, padx=(0, 8))
+        col += 1
+        if has_tr:
+            tr_btn = CapsuleButton(row, text="转写缺失视频", command=run_transcribe,
+                                   width=116, height=32, font=self.font_small)
+            tr_btn.grid(row=0, column=col, padx=(0, 8))
+            col += 1
         CapsuleButton(row, text="复制清单", command=copy, width=92, height=32,
-                      font=self.font_small).grid(row=0, column=2, padx=(0, 8))
+                      font=self.font_small).grid(row=0, column=col, padx=(0, 8))
+        col += 1
         CapsuleButton(row, text="打开 work", command=open_work, width=96, height=32,
-                      font=self.font_small).grid(row=0, column=3, padx=(0, 8))
-        CapsuleButton(row, text="关闭", command=win.destroy, width=72, height=32,
-                      font=self.font_small).grid(row=0, column=4)
+                      font=self.font_small).grid(row=0, column=col, padx=(0, 8))
+        col += 1
+        CapsuleButton(row, text="关闭", command=_close_win, width=72, height=32,
+                      font=self.font_small).grid(row=0, column=col)
 
     def _open_gap(self, _e=None):
         sel = self.tree.selection()
@@ -643,6 +741,7 @@ class App:
             self.set_state(err, ERR)
             return
         self._refreshing = True
+        self._restored_stale = False
         self._last_preflight = None
         self._sync_primary()
         self.set_state("正在读取本机最新数据…", MUTED)
@@ -689,6 +788,7 @@ class App:
         self.env_ready = bool(payload.get("ready"))
         self.rows_ok = bool(payload.get("rows_ok"))
         self.rows_mtime = payload.get("rows_mtime") or ""
+        self.rows_mtime_ts = float(payload.get("rows_mtime_ts") or 0.0)
         missing = payload.get("missing") or []
         acct = (payload.get("account") or {}).get("nickname") or ""
         stats = payload.get("kb_stats") or {}
@@ -835,6 +935,24 @@ class App:
         else:
             self.range_hint.configure(
                 text="范围内 0 条：换一个日期，或留空导出全部", fg=WARN)
+        if getattr(self, "_restored_stale", False) and not self.busy:
+            self._restored_stale = False
+            self._panel_source = "live"
+            self.stats = pre.get("stats") or _blank_stats()
+            self.gaps = pre.get("gaps") or []
+            for k, badge in self.badges.items():
+                badge.set_mode("done" if k == "check" else "pending")
+            self.refresh_table()
+            gaps_n = len(self.gaps)
+            self.set_state(
+                f"当前知识库 · {n:,} 条 · 待加工 {gaps_n:,}（上次导出已旧）",
+                CYAN,
+            )
+            self._show_hint(
+                f"待加工 {gaps_n:,} 条：点右侧「补加工」复制清单或 AI 指令，"
+                "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。"
+                if gaps_n else ""
+            )
 
     def _preflight_cached(self, frm, to):
         """点动作按钮时复用刚算过的范围预检，避免再全量解析一次（F-3）。"""
@@ -874,6 +992,7 @@ class App:
 
         self.busy = True
         self.cancel.clear()
+        self._restored_stale = False
         self.last_batch = ""
         self._last_preflight = None
         self.last_state = {}
@@ -926,6 +1045,7 @@ class App:
 
         self.busy = True
         self.cancel.clear()
+        self._restored_stale = False
         self.last_batch = ""
         self._last_preflight = None
         self.last_state = {}
@@ -997,7 +1117,27 @@ class App:
         self.prog.grid_remove()
         self._sync_primary()
         self.retry_btn.configure(state="normal", text="续跑")
-        if payload.get("ok"):
+        if payload.get("ok") and payload.get("unchanged"):
+            if self.last_batch and os.path.isdir(self.last_batch):
+                self.open_btn.grid()
+            if payload.get("stats"):
+                self.stats = payload["stats"]
+            if payload.get("gaps") is not None:
+                self.gaps = payload["gaps"]
+            self.set_phase("done")
+            self.dirty = True
+            self.show_env("")
+            collect_total = int(payload.get("collect_total") or 0)
+            gaps_n = int(payload.get("gap_count") or 0)
+            self.set_state(
+                f"无变动 · 收藏 {collect_total:,} 条（0 新增 / 0 取消），未生成重复批次",
+                CYAN,
+            )
+            self._show_hint(
+                f"待加工 {gaps_n:,} 条：点右侧「补加工」复制清单或 AI 指令，"
+                "补齐后点「刷新数据」核对状态。" if gaps_n else ""
+            )
+        elif payload.get("ok"):
             self.last_batch = payload.get("batch_path") or self.last_batch
             self.last_state = payload.get("state") or {}
             _save_prefs(last_batch=self.last_batch)
@@ -1057,6 +1197,33 @@ class App:
             self.hint.grid_remove()
         self.resize()
 
+    def _batch_time_ts(self, batch, st):
+        for key in ("finished_at", "started_at"):
+            val = str((st or {}).get(key) or "").strip()
+            if val:
+                try:
+                    return dt.datetime.strptime(val, "%Y-%m-%d %H:%M:%S").timestamp()
+                except ValueError:
+                    pass
+        for fp in (os.path.join(batch, engine.STATE_NAME), batch):
+            try:
+                return float(os.path.getmtime(fp))
+            except OSError:
+                pass
+        return 0.0
+
+    def _rows_mtime_ts(self):
+        if getattr(self, "rows_mtime_ts", 0.0):
+            return float(self.rows_mtime_ts)
+        project = (config.load().get("project_dir") or "").strip()
+        if not project:
+            return 0.0
+        rp = os.path.join(project, "work", "rows_merged.json")
+        try:
+            return float(os.path.getmtime(rp)) if os.path.isfile(rp) else 0.0
+        except OSError:
+            return 0.0
+
     def _restore_last(self, prefs):
         batch = (prefs or {}).get("last_batch") or ""
         if not batch or not os.path.isdir(batch):
@@ -1087,16 +1254,33 @@ class App:
                     restored_gaps = []
             if restored_gaps:
                 self.gaps = list(restored_gaps)
+            self._panel_source = "batch"
+            rows_ts = self._rows_mtime_ts()
+            batch_ts = self._batch_time_ts(batch, st)
+            rng = st.get("range") or {}
+            cur_rng = (self.frm.get().strip(), self.to.get().strip())
+            same_rng = (str(rng.get("from") or ""), str(rng.get("to") or "")) == cur_rng
+            stale = (rows_ts > batch_ts + 1.0) or (rows_ts > 0 and not same_rng)
+            self._restored_stale = bool(stale)
             self.dirty = True
-            self.set_phase("done")
-            self.show_panel()
-            self.set_state("上次已完成；点「打开文件夹」查看批次", TEXT)
-            self.refresh_table()
-            if self.gaps:
-                self._show_hint(
-                    f"待加工 {len(self.gaps):,} 条：明细见批次《导出报告》的待加工一节；"
-                    "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。")
+            if stale:
+                for k, badge in self.badges.items():
+                    badge.set_mode("done" if k == "check" else "pending")
+                self.show_panel()
+                self.set_state("上次导出批次已完成；知识库有更新，正在同步最新计数…", TEXT)
+                self.refresh_table()
+                self._update_range_hint()
+            else:
+                self.set_phase("done")
+                self.show_panel()
+                self.set_state("上次导出批次已完成；点「打开文件夹」查看批次", TEXT)
+                self.refresh_table()
+                if self.gaps:
+                    self._show_hint(
+                        f"待加工 {len(self.gaps):,} 条：明细见批次《导出报告》的待加工一节；"
+                        "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。")
         elif (st.get("collect") or {}).get("gates_ok"):
+            self._restored_stale = False
             self.show_panel()
             self.set_state(st.get("error") or "上次未完成", WARN)
             self._show_hint("上次在重建阶段中止，可用「续跑」重试，不必重新采集。")

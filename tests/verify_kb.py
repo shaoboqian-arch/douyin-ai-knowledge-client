@@ -135,6 +135,24 @@ def main():
                   for h in detect.candidate_project_dirs()))
         os.environ.pop("DOUYIN_PROJECT_DIR", None)
 
+        fake_drv = os.path.join(tmp, "fake_drv")
+        drv_proj = os.path.join(fake_drv, "AI知识库", "TikTokDownloader")
+        os.makedirs(drv_proj, exist_ok=True)
+        open(os.path.join(drv_proj, "extract_favorites.py"), "w").write("")
+        drv_hits = detect.scan_non_system_drives(roots=[fake_drv])
+        check("非系统盘浅层扫描可命中子目录项目",
+              os.path.normpath(drv_proj) in [os.path.normpath(h) for h in drv_hits],
+              str(drv_hits))
+        open(os.path.join(drv_proj, "cdp_cookie_tieniu.py"), "w").write("")
+        check("扫码续登探测返回 cdp_cookie_tieniu.py",
+              os.path.basename(detect.find_cookie_refresh_script(drv_proj)) == "cdp_cookie_tieniu.py")
+        no_login = os.path.join(tmp, "no_login")
+        os.makedirs(no_login, exist_ok=True)
+        open(os.path.join(no_login, "extract_favorites.py"), "w").write("")
+        open(os.path.join(no_login, "cdp_cookie.py"), "w").write("")
+        check("缺失专用续登脚本时不回退旧脚本",
+              detect.find_cookie_refresh_script(no_login) == "")
+
         print("== 开关与状态 ==")
         kb, project, spath = prepare(tmp)
         cfg = config.load()
@@ -205,8 +223,68 @@ def main():
         check("结果换行不拆 md 表格", len(table) == 1 and "第一行 第二行" in table[0],
               str(table[:1]))
 
-        print("== 状态机 ==")
+        print("== 状态机与质量门 / 孤儿清洗 ==")
         check("已完成批次拒绝续跑", engine.retry(r2["batch_path"]).get("ok") is False)
+        check("取消收藏如实汇报真实清洗计数",
+              "实洗 0 项" in rows["取消收藏"]["结果"] or "已真实清洗" in rows["取消收藏"]["结果"],
+              rows["取消收藏"]["结果"])
+
+        # 孤儿清洗 6 项全覆盖 + write_intros --audit 质量门校验
+        tmp_clean = tempfile.mkdtemp(prefix="dysync-clean-")
+        try:
+            ckb = _fixture.make_kb(tmp_clean)
+            cproj, _ = _fixture.make_project(tmp_clean)
+            cwork = os.path.join(cproj, "work")
+            with open(os.path.join(cproj, "output", "favorites_raw.json"), "w", encoding="utf-8") as f:
+                json.dump([{"aweme_id": "1001"}], f)
+            with open(os.path.join(cwork, "merged_ai.jsonl"), "w", encoding="utf-8") as f:
+                f.write(json.dumps({"id": "1001", "is_ai": True}, ensure_ascii=False) + "\n")
+                f.write(json.dumps({"id": "9999", "is_ai": True}, ensure_ascii=False) + "\n")
+            for fn in ("intros_100.json", "intro_meta.json", "intro_pending.json", "concepts_merged.json"):
+                with open(os.path.join(cwork, fn), "w", encoding="utf-8") as f:
+                    json.dump({"1001": ["kept"], "9999": ["orphan"]}, f, ensure_ascii=False)
+            open(os.path.join(cwork, "transcripts", "9999.txt"), "w", encoding="utf-8").write("orphan")
+            cleaned = engine.cleanup_orphans(cproj, {"1001"})
+            check("cleanup_orphans 清洗全部 6 类孤儿数据",
+                  all(cleaned[k] == 1 for k in ("merged_ai", "intros_100", "intro_meta",
+                                                "intro_pending", "concepts_merged", "transcripts"))
+                  and not os.path.isfile(os.path.join(cwork, "transcripts", "9999.txt")),
+                  str(cleaned))
+            rep_c = kbreport.build(cproj, ckb, {}, {"account": {"nickname": "测试", "matched": True}, "total": 1},
+                                   {"new": [], "removed": ["9999"], "old": ["1001", "9999"]},
+                                   _fixture.ROWS[:1], [], {"1001": ["提示词工程"]},
+                                   audit_rc=0, audit_lines=[], kb_enabled=True, mode="sync",
+                                   cleanup=cleaned, intro_audit_rc=0)
+            rep_rows = {x["环节"]: x for x in rep_c["rows"]}
+            check("报告取消收藏显示实洗 6 项",
+                  "已真实清洗 6 项" in rep_rows["取消收藏"]["结果"],
+                  rep_rows["取消收藏"]["结果"])
+            check("报告未清洗时不虚报已同步清洗",
+                  "未执行孤儿清洗" in kbreport.build(
+                      cproj, ckb, {}, {"account": {"nickname": "测试", "matched": True}, "total": 1},
+                      {"new": [], "removed": ["9999"], "old": ["1001", "9999"]},
+                      _fixture.ROWS[:1], [], {"1001": ["提示词工程"]},
+                      audit_rc=0, audit_lines=[], kb_enabled=True, mode="sync")["rows"][2]["结果"])
+
+            # write_intros.py --audit 失败阻断重建
+            with open(os.path.join(cproj, "write_intros.py"), "w", encoding="utf-8") as f:
+                f.write("import sys\nprint('intro audit failed')\nsys.exit(2)\n")
+            os.environ["DYSYNC_SETTINGS"] = _fixture.configure(tmp_clean, cproj, ckb)
+            os.environ["FAKE_COUNT"] = "5"
+            rgate = engine.sync(os.path.join(tmp_clean, "out-gate"))
+            check("write_intros.py --audit 失败阻断 sync 重建",
+                  not rgate.get("ok") and "write_intros.py --audit" in str(rgate.get("error")),
+                  str(rgate)[:200])
+            # cleanup_orphans 仍先于重建执行或 audit 通过后正常推进
+            with open(os.path.join(cproj, "write_intros.py"), "w", encoding="utf-8") as f:
+                f.write("import sys\nprint('intro audit ok')\nsys.exit(0)\n")
+            rgate2 = engine.sync(os.path.join(tmp_clean, "out-gate2"))
+            check("write_intros.py --audit 通过后完成重建",
+                  rgate2.get("ok") and (rgate2.get("state") or {}).get("rebuild", {}).get("intro_audit_rc") == 0,
+                  str(rgate2)[:200])
+        finally:
+            os.environ["DYSYNC_SETTINGS"] = spath
+            shutil.rmtree(tmp_clean, ignore_errors=True)
 
         print("== 报告窗口 ==")
         try:

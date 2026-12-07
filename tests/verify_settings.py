@@ -131,6 +131,19 @@ def main():
     check("项目目录行控件不重叠", not bad,
           str([(getattr(a, "cget", lambda *_: "?")(), getattr(b, "cget", lambda *_: "?" )())
                for a, b in bad]))
+    acct_row = [win.account, win.relogin_btn]
+    for child in win.account.master.winfo_children():
+        try:
+            text = child.cget("text")
+        except Exception:
+            continue
+        if text in ("查看完整", "重新校验"):
+            acct_row.append(child)
+    bad_acct = [(a, b) for i, a in enumerate(acct_row) for b in acct_row[i + 1:]
+                if overlap(bbox(a), bbox(b))]
+    check("抖音账号行控件（含扫码续登）不重叠", not bad_acct,
+          str([(getattr(a, "cget", lambda *_: "?")(), getattr(b, "cget", lambda *_: "?")())
+               for a, b in bad_acct]))
     check("Obsidian 状态已显示", "Obsidian" in win.obs_state.cget("text"),
           win.obs_state.cget("text"))
     out = os.path.join(APP, "验证输出")

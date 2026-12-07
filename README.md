@@ -6,7 +6,7 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.2.0-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.2.1-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![GUI](https://img.shields.io/badge/GUI-Tkinter-19c8b9.svg)
@@ -27,6 +27,15 @@
 
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
+
+## V0.2.1 本版变更
+
+与知识库主工程能力拉平，强化防覆盖、真实清洗与客户端内运维体验：
+
+- **质量门与真实孤儿清洗**：全仓同步与续跑重建阶段接入 `write_intros.py --audit` 质量门（若项目存在），并在重建前按 `output/favorites_raw.json` 有效 ID 清洗 `merged_ai.jsonl`、`intros_100.json`、`intro_meta.json`、`intro_pending.json`、`concepts_merged.json` 与 `work/transcripts/*.txt`；入库报告按实洗计数如实汇报
+- **账号不符无损回滚与无变动短路**：`sec_uid` 缺失/不符时自动把错误 `favorites_raw.json` 隔离至 `work/wrong_account_snapshot_*.json` 并从 `backup_favorites_raw_prev.json` 还原；0 新增且 0 取消时「全仓同步」默认短路（`--cli --sync --force-rebuild` 可强制重建），不再生成重复批次目录
+- **启动计数同步 & 非系统盘发现**：若 `work/rows_merged.json` 比上次导出批次更新，启动恢复后自动拉取最新预检计数；「自动发现」支持非系统本地盘符浅层扫描
+- **补加工与 Cookie 续登拉平**：初始化/设置页「校验账号」旁新增「扫码续登」（仅调用专用续登脚本并自动触发账号校验）；「补加工」AI 指令对齐 `write_intros.py --prepare/--apply/--audit` 与 `rebuild_deliverables.py`，并支持直接调用 `transcribe_videos.py` 转写缺失视频
 
 ## V0.2.0 本版变更
 
@@ -205,12 +214,12 @@ export-<范围>-<时间戳>/
 
 ## 下载安装
 
-当前版本 **V0.2.0**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.2.1**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.2.0.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.2.0-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.2.1.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.2.1-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 

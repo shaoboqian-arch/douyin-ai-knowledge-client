@@ -80,6 +80,11 @@ def test_format():
           all(k in prompt for k in ("C:/demo/project", "merged_ai.jsonl", "作品ID=999",
                                     "缺：百字介绍、概念标引", "https://example.invalid/video/999")),
           prompt)
+    check("build_ai_patch_prompt 对齐 write_intros 与 rebuild_deliverables 规范",
+          all(k in prompt for k in ("write_intros.py --prepare", "--apply", "--audit",
+                                    "90–120", "transcript_partial", "caption",
+                                    "intro_pending.json", "rebuild_deliverables.py", "刷新数据")),
+          prompt)
 
     import engine
     tmp_p = tempfile.mkdtemp(prefix="dysync-pre-")
@@ -215,6 +220,14 @@ def test_wiring():
           "def refresh_data(" in gui and "def _apply_data_refresh(" in gui
           and 'text="刷新数据"' in gui and 'text="导出文件夹"' in gui
           and 'text="打开文件夹"' in gui and 'text="收起"' not in gui)
+    check("初始化与设置页均接线扫码续登（禁止旧脚本）",
+          'text="扫码续登"' in setup and 'text="扫码续登"' in settings
+          and "find_cookie_refresh_script" in setup and "find_cookie_refresh_script" in settings
+          and "cdp_cookie.py" not in setup and "cdp_cookie.py" not in settings)
+    check("补加工弹窗接线转写缺失视频按钮",
+          'text="转写缺失视频"' in gui and "engine.transcribe_missing" in gui)
+    check("启动恢复旧批次与无变动短路处理存在",
+          "_restored_stale" in gui and 'payload.get("unchanged")' in gui)
 
 
 def test_tk():
@@ -278,6 +291,80 @@ def test_tk():
             pass
 
 
+def test_stale_restore():
+    print("== 启动旧批次与实时计数同步（需 tkinter）==")
+    try:
+        import tkinter as tk
+    except ImportError:
+        skip("旧批次启动后自动切换为最新全库计数", "本环境没有 tkinter")
+        return
+    import json
+    import engine
+    import gui
+    import ui_kit
+
+    tmp_stale = tempfile.mkdtemp(prefix="dysync-stale-")
+    old_settings = os.environ.get("DYSYNC_SETTINGS")
+    old_prefs = os.environ.get("DYSYNC_PREFS")
+    root2 = tk.Tk()
+    try:
+        kb_s = _fixture.make_kb(tmp_stale)
+        proj_s, rows_s = _fixture.make_project(tmp_stale)
+        cfg_s = _fixture.configure(tmp_stale, proj_s, kb_s)
+        prefs_s = os.path.join(tmp_stale, "prefs.json")
+        old_batch = os.path.join(tmp_stale, "out", "export-all-20260101-000000")
+        os.makedirs(old_batch, exist_ok=True)
+        with open(prefs_s, "w", encoding="utf-8") as f:
+            json.dump({"last_batch": old_batch}, f)
+        os.environ["DYSYNC_SETTINGS"] = cfg_s
+        os.environ["DYSYNC_PREFS"] = prefs_s
+        engine._write_state(old_batch, {
+            "version": 1, "stage": "done", "ok": True,
+            "finished_at": "2026-01-01 00:00:00",
+            "range": {"from": "", "to": ""},
+            "export": {
+                "total": 999,
+                "stats": {
+                    "video": {"total": 700, "ok": 700, "gap": 0},
+                    "album": {"total": 299, "ok": 299, "gap": 0},
+                    "ai": {"total": 100, "ok": 100, "gap": 0},
+                },
+                "gaps": 0, "gap_items": [],
+            },
+        })
+        now_ts = time.time()
+        os.utime(rows_s, (now_ts, now_ts))
+        ui_kit.apply_theme(root2)
+        fm, fs, fam = ui_kit.fonts(root2)
+        app_obj = gui.App(root2, fm, fs, fam)
+        deadline = time.time() + 5
+        while time.time() < deadline and app_obj._panel_source != "live":
+            root2.update()
+            time.sleep(0.05)
+        check("旧批次启动后自动切换为最新全库计数",
+              app_obj._panel_source == "live"
+              and app_obj.stats["video"]["total"] == 4
+              and app_obj.stats["album"]["total"] == 1
+              and not app_obj._restored_stale,
+              f"source={app_obj._panel_source} stats={app_obj.stats} stale={app_obj._restored_stale}")
+        app_obj.close()
+    finally:
+        try:
+            if root2.winfo_exists():
+                root2.destroy()
+        except tk.TclError:
+            pass
+        if old_settings is None:
+            os.environ.pop("DYSYNC_SETTINGS", None)
+        else:
+            os.environ["DYSYNC_SETTINGS"] = old_settings
+        if old_prefs is None:
+            os.environ.pop("DYSYNC_PREFS", None)
+        else:
+            os.environ["DYSYNC_PREFS"] = old_prefs
+        shutil.rmtree(tmp_stale, ignore_errors=True)
+
+
 def main():
     test_format()
     test_pointer()
@@ -285,6 +372,7 @@ def main():
     test_retry_cancel()
     test_wiring()
     test_tk()
+    test_stale_restore()
     print(f"\n== 汇总 {PASS} PASS / {len(FAILS)} FAIL / {len(SKIP)} SKIP ==")
     for name, detail in FAILS:
         print(f"  FAIL  {name}  {detail}")

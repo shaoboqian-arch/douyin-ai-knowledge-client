@@ -88,8 +88,28 @@ def snapshot_stats(project, kb_dir, concepts_map=None, rows=None):
             "pairs": count_pairs(concepts_map), "top20": len(top20)}
 
 
+_CLEANUP_LABELS = (
+    ("merged_ai", "AI判定"),
+    ("intros_100", "百字介绍"),
+    ("intro_meta", "介绍元信息"),
+    ("intro_pending", "介绍待补"),
+    ("concepts_merged", "概念标引"),
+    ("transcripts", "转写稿"),
+)
+
+
+def _format_cleanup_detail(cleanup):
+    parts = []
+    for k, label in _CLEANUP_LABELS:
+        n = int((cleanup or {}).get(k) or 0)
+        if n > 0:
+            parts.append(f"{label} {n}")
+    return "、".join(parts)
+
+
 def build(project, kb_dir, cfg, collect, ids, rows, prev_rows, concepts_map,
-          audit_rc=None, audit_lines=None, kb_enabled=True, mode="sync"):
+          audit_rc=None, audit_lines=None, kb_enabled=True, mode="sync",
+          cleanup=None, intro_audit_rc=None):
     """返回 {rows:[{环节,结果,状态}], metrics:{...}}。"""
     new_ids = set(ids.get("new") or [])
     removed_ids = set(ids.get("removed") or [])
@@ -148,8 +168,28 @@ def build(project, kb_dir, cfg, collect, ids, rows, prev_rows, concepts_map,
     else:
         new_text, new_state = "0 条（本轮无新增）", OK
 
-    removed_text = (f"{len(removed_ids)} 条，档案已同步清洗" if removed_ids
-                    else "0 条，清洗步骤空跑")
+    if isinstance(cleanup, dict):
+        cleaned_total = sum(int(cleanup.get(k) or 0) for k, _ in _CLEANUP_LABELS)
+        detail = _format_cleanup_detail(cleanup)
+        if removed_ids and cleaned_total > 0:
+            removed_text = f"{len(removed_ids)} 条，已真实清洗 {cleaned_total} 项（{detail}）"
+            removed_state = OK
+        elif removed_ids:
+            removed_text = f"{len(removed_ids)} 条，对应档案与转写稿均无残留（实洗 0 项）"
+            removed_state = OK
+        elif cleaned_total > 0:
+            removed_text = f"0 条取消，顺带清洗历史孤儿 {cleaned_total} 项（{detail}）"
+            removed_state = OK
+        else:
+            removed_text = "0 条，无孤儿残留（实洗 0 项）"
+            removed_state = OK
+    else:
+        if removed_ids:
+            removed_text = f"{len(removed_ids)} 条（未执行孤儿清洗）"
+            removed_state = WARN
+        else:
+            removed_text = "0 条（未执行清洗）"
+            removed_state = SKIP
 
     # 转写 / 介绍 / 概念：只对新 AI 视频/条目算
     tdir = os.path.join(project, "work", "transcripts")
@@ -208,30 +248,38 @@ def build(project, kb_dir, cfg, collect, ids, rows, prev_rows, concepts_map,
                    "Obsidian 未启用（可在设置里打开）")
         rebuild_state = SKIP
 
-    # 体检
+    # 体检（含介绍质量门）
+    intro_prefix = ""
+    if intro_audit_rc is not None:
+        intro_prefix = "介绍质量门通过；" if intro_audit_rc == 0 else f"介绍质量门未通过（exit {intro_audit_rc}）；"
     if not kb_enabled:
-        audit_text, audit_state = "未启用（跳过知识库体检）", SKIP
+        if intro_audit_rc is not None and intro_audit_rc != 0:
+            audit_text, audit_state = f"{intro_prefix}知识库未启用", WARN
+        elif intro_audit_rc == 0:
+            audit_text, audit_state = "介绍质量门通过；未启用知识库体检", SKIP
+        else:
+            audit_text, audit_state = "未启用（跳过知识库体检）", SKIP
     elif audit_rc == 0:
         last = ""
         for line in reversed(audit_lines or []):
             if "全部检查通过" in line or "发现" in line:
                 last = line.strip()
                 break
-        audit_text = last or "全部检查通过"
-        audit_state = OK
+        audit_text = intro_prefix + (last or "全部检查通过")
+        audit_state = WARN if (intro_audit_rc is not None and intro_audit_rc != 0) else OK
     else:
         last = ""
         for line in reversed(audit_lines or []):
             if "发现" in line or "问题" in line:
                 last = line.strip()
                 break
-        audit_text = f"未通过（exit {audit_rc}）{('：' + last) if last else ''}"
+        audit_text = intro_prefix + f"未通过（exit {audit_rc}）{('：' + last) if last else ''}"
         audit_state = WARN
 
     report_rows = [
         row("身份校验", identity, identity_state),
         row("新增收藏", new_text, new_state),
-        row("取消收藏", removed_text, OK),
+        row("取消收藏", removed_text, removed_state),
         row("视频转写", tr_text, tr_state),
         row("百字介绍", intro_text, intro_state),
         row("概念标引", con_text, con_state),
@@ -256,6 +304,7 @@ def build(project, kb_dir, cfg, collect, ids, rows, prev_rows, concepts_map,
             "new_concepts": new_concepts,
             "top20": len(top20), "notes": notes, "concepts": concepts,
             "pairs": pairs, "kb_enabled": bool(kb_enabled), "audit_rc": audit_rc,
+            "intro_audit_rc": intro_audit_rc, "cleanup": cleanup or {},
         },
     }
 

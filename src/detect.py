@@ -3,12 +3,14 @@
 
 全部只读。Cookie 只判断「有没有、多长」，绝不回传内容。
 """
+import ctypes
 import glob
 import json
 import os
 import re
 
 MARKER = "extract_favorites.py"
+COOKIE_REFRESH_SCRIPTS = ("cdp_cookie_tieniu.py",)
 
 
 def _norm(p):
@@ -19,11 +21,52 @@ def is_project_dir(path):
     return bool(path) and os.path.isfile(os.path.join(path, MARKER))
 
 
+def _local_drive_roots(include_system=False):
+    """返回本地可移动/固定盘符根目录（跳过网络盘与光驱），不写死任何路径。"""
+    if os.name != "nt":
+        return []
+    sys_drive = (os.environ.get("SystemDrive") or "C:").rstrip("\\/").upper()
+    roots = []
+    try:
+        k32 = ctypes.windll.kernel32
+        mask = k32.GetLogicalDrives()
+        for i in range(26):
+            if not (mask & (1 << i)):
+                continue
+            letter = chr(ord("A") + i) + ":"
+            if not include_system and letter == sys_drive:
+                continue
+            root = letter + "\\"
+            # 2 = DRIVE_REMOVABLE, 3 = DRIVE_FIXED；跳过网络盘(4)/光驱(5)/RAM(6)
+            if k32.GetDriveTypeW(root) in (2, 3) and os.path.isdir(root):
+                roots.append(root)
+    except Exception:
+        return []
+    return roots
+
+
+def scan_non_system_drives(max_depth=3, budget=1500, roots=None):
+    """在非系统盘浅层有界查找 TikTokDownloader（直接子目录与多 3 层目录）。"""
+    hits = []
+    target_roots = list(roots) if roots is not None else _local_drive_roots(include_system=False)
+    for drv in target_roots:
+        if not drv or not os.path.isdir(drv):
+            continue
+        direct = os.path.join(drv, "TikTokDownloader")
+        if is_project_dir(direct):
+            hits.append(_norm(direct))
+        for p in scan_for_projects(drv, max_depth=max_depth, budget=budget):
+            normed = _norm(p)
+            if normed not in hits:
+                hits.append(normed)
+    return hits
+
+
 def candidate_project_dirs(extra=None, deep=False):
     """按可信度排序的项目目录候选（去重、只保留真实存在的）。
 
-    deep=True 时会在用户目录下做一次有界的浅层扫描（默认深度 4、最多 4000 个目录），
-    用来兜住「项目不在桌面/文档」的情况（例如放在某个工作区的子目录里）。
+    deep=True 时会在用户目录及非系统本地盘符做一次有界的浅层扫描，
+    用来兜住「项目不在桌面/文档」的情况（例如放在其它盘的工作区子目录里）。
     扫描不写任何东西，也不依赖固定路径。
     """
     home = os.path.expanduser("~")
@@ -50,6 +93,8 @@ def candidate_project_dirs(extra=None, deep=False):
     if deep:
         for p in scan_for_projects(home):
             found.append(_norm(p))
+        for p in scan_non_system_drives():
+            found.append(_norm(p))
     out = []
     for p in found:
         if p not in out:
@@ -61,7 +106,9 @@ _SKIP_DIRS = {
     "AppData", "Application Data", "Local Settings", "node_modules", ".git",
     "venv", ".venv", "__pycache__", "Library", ".cache", ".conda", "anaconda3",
     "miniconda3", "Pods", "target", "dist", "build", "Windows", "Program Files",
-    "Program Files (x86)", "ProgramData",
+    "Program Files (x86)", "ProgramData", "System Volume Information",
+    "Recovery", "PerfLogs", "MSOCache", "Config.Msi", "$Recycle.Bin",
+    "Recycle.Bin", "WindowsApps", "SteamLibrary",
 }
 
 
@@ -114,6 +161,25 @@ def resolve_python(project_dir, configured=""):
     if configured and os.path.isfile(configured):
         return configured
     return venv_python(project_dir)
+
+
+def find_cookie_refresh_script(project_dir):
+    """只允许调用项目里专用扫码续登脚本，绝不回退到旧版通用登录脚本。"""
+    if not project_dir:
+        return ""
+    for name in COOKIE_REFRESH_SCRIPTS:
+        cand = os.path.join(project_dir, name)
+        if os.path.isfile(cand):
+            return _norm(cand)
+    return ""
+
+
+def find_transcribe_script(project_dir):
+    """探测项目内本地视频转写脚本 transcribe_videos.py。"""
+    if not project_dir:
+        return ""
+    cand = os.path.join(project_dir, "transcribe_videos.py")
+    return _norm(cand) if os.path.isfile(cand) else ""
 
 
 def read_project_settings(project_dir):

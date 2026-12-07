@@ -260,12 +260,15 @@ def status(project_dir=None, cfg=None):
     rows_path = os.path.join(project, "work", "rows_merged.json") if project_ok else ""
     rows_ok = bool(rows_path) and os.path.isfile(rows_path)
     rows_mtime = ""
+    rows_mtime_ts = 0.0
     if rows_ok:
         try:
+            rows_mtime_ts = float(os.path.getmtime(rows_path))
             rows_mtime = dt.datetime.fromtimestamp(
-                os.path.getmtime(rows_path)).strftime("%Y-%m-%d %H:%M")
+                rows_mtime_ts).strftime("%Y-%m-%d %H:%M")
         except OSError:
             rows_mtime = ""
+            rows_mtime_ts = 0.0
     kb_stats = {}
     if kb_ok and project_ok:
         try:
@@ -297,6 +300,7 @@ def status(project_dir=None, cfg=None):
                      "vaults": obsidian.get("vaults") or [],
                      "message": obsidian.get("message", "")},
         "rows_ok": rows_ok, "rows_mtime": rows_mtime,
+        "rows_mtime_ts": rows_mtime_ts,
         "missing": missing, "warnings": warnings,
     }
 
@@ -387,10 +391,177 @@ def preflight(frm="", to="", project_dir=None):
     }
 
 
-# ---------------------------------------------------------------- 整理
+# ---------------------------------------------------------------- 整理与清洗
+def _atomic_write_text(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def _atomic_dump_json(path, obj):
+    _atomic_write_text(path, json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+
+
+def cleanup_orphans(project_dir, valid_ids):
+    """按当前 favorites_raw 有效 ID 集合清洗全部 work 档案与孤儿转写稿（与 #16 口径一致）。"""
+    removed = {
+        "merged_ai": 0,
+        "intros_100": 0,
+        "intro_meta": 0,
+        "intro_pending": 0,
+        "concepts_merged": 0,
+        "transcripts": 0,
+        "total_cleaned": 0,
+    }
+    valid = {str(x).strip() for x in (valid_ids or ()) if str(x).strip()}
+    if not project_dir or not valid:
+        return removed
+    work = os.path.join(project_dir, "work")
+
+    ai_path = os.path.join(work, "merged_ai.jsonl")
+    if os.path.isfile(ai_path):
+        try:
+            with open(ai_path, encoding="utf-8") as f:
+                raw_lines = f.read().splitlines()
+            kept_lines = []
+            parsed_count = 0
+            for ln in raw_lines:
+                s = ln.strip()
+                if not s:
+                    continue
+                obj = json.loads(s)
+                aid = str(obj.get("id") or "").strip()
+                if aid:
+                    parsed_count += 1
+                    if aid in valid:
+                        kept_lines.append(s)
+                else:
+                    kept_lines.append(s)
+            diff_cnt = max(0, sum(1 for x in raw_lines if x.strip()) - len(kept_lines))
+            if parsed_count and diff_cnt:
+                _atomic_write_text(ai_path, "\n".join(kept_lines) + ("\n" if kept_lines else ""))
+                removed["merged_ai"] = diff_cnt
+        except (OSError, ValueError):
+            pass
+
+    for key, fname in (
+        ("intros_100", "intros_100.json"),
+        ("intro_meta", "intro_meta.json"),
+        ("intro_pending", "intro_pending.json"),
+        ("concepts_merged", "concepts_merged.json"),
+    ):
+        p = os.path.join(work, fname)
+        if not os.path.isfile(p):
+            continue
+        try:
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                kept = {k: v for k, v in data.items() if str(k).strip() in valid}
+                cnt = len(data) - len(kept)
+                if cnt > 0:
+                    _atomic_dump_json(p, kept)
+                    removed[key] = cnt
+        except (OSError, ValueError):
+            pass
+
+    tdir = os.path.join(work, "transcripts")
+    if os.path.isdir(tdir):
+        try:
+            for name in os.listdir(tdir):
+                if not name.lower().endswith(".txt"):
+                    continue
+                stem = os.path.splitext(name)[0]
+                if stem not in valid:
+                    try:
+                        os.remove(os.path.join(tdir, name))
+                        removed["transcripts"] += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    removed["total_cleaned"] = sum(
+        removed[k] for k in ("merged_ai", "intros_100", "intro_meta",
+                             "intro_pending", "concepts_merged", "transcripts")
+    )
+    return removed
+
+
+def _rollback_bad_raw(project, backup_path):
+    """账号校验失败或采集失败时，将异常 favorites_raw.json 隔离并从备份无损还原。"""
+    raw = os.path.join(project, "output", "favorites_raw.json")
+    work = os.path.join(project, "work")
+    quarantined = ""
+    restored = False
+    if os.path.isfile(raw):
+        try:
+            os.makedirs(work, exist_ok=True)
+            stamp = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+            dst = os.path.join(work, f"wrong_account_snapshot_{stamp}.json")
+            i = 2
+            while os.path.exists(dst):
+                dst = os.path.join(work, f"wrong_account_snapshot_{stamp}_{i}.json")
+                i += 1
+            shutil.move(raw, dst)
+            quarantined = dst
+        except OSError:
+            quarantined = ""
+    if backup_path and os.path.isfile(backup_path):
+        try:
+            os.makedirs(os.path.dirname(raw), exist_ok=True)
+            shutil.copy2(backup_path, raw)
+            restored = True
+        except OSError:
+            restored = False
+    return restored, quarantined
+
+
+def _run_rebuild_phase(python, project, logs, kb_enabled, on_event, on_progress,
+                       cancel, state_obj, fail_fn, stopped_fn):
+    """执行重建环节：write_intros --audit（若存在）→ make_tables → gen_obsidian → audit_obsidian。"""
+    audit_rc, audit_lines = None, []
+    intro_audit_rc = None
+    steps = []
+    if os.path.isfile(os.path.join(project, "write_intros.py")):
+        steps.append(("intro_audit", "write_intros.py", ["--audit"], "校验百字介绍质量门…"))
+    steps.append(("tables", "make_tables.py", [], "重建 Excel / CSV…"))
+    if kb_enabled:
+        steps += [("notes", "gen_obsidian.py", [], "重建知识库笔记…"),
+                  ("audit", "audit_obsidian.py", [], "体检知识库…")]
+    else:
+        _emit(on_event, {"type": "stage", "name": "notes", "state": "skip"})
+        _emit(on_event, {"type": "stage", "name": "audit", "state": "skip"})
+    for key, script, args, label in steps:
+        if cancel is not None and cancel.is_set():
+            return False, None, [], None, stopped_fn()
+        _say(on_progress, label)
+        _emit(on_event, {"type": "stage", "name": key, "state": "start"})
+        log = os.path.join(logs, f"{key}.log")
+        rr = pipeline.run_script(python, os.path.join(project, script), args, project,
+                                 log, cancel=cancel)
+        state_obj["logs"][key] = log
+        if rr.get("cancelled"):
+            return False, None, [], None, stopped_fn()
+        if key == "intro_audit":
+            intro_audit_rc = rr["code"]
+        if key == "audit":
+            audit_rc, audit_lines = rr["code"], rr.get("lines") or []
+        if rr["code"] != 0:
+            _emit(on_event, {"type": "stage", "name": key, "state": "failed"})
+            tail = " / ".join((rr.get("lines") or [])[-3:])
+            cmd_lbl = f"{script} {' '.join(args)}".strip()
+            return False, audit_rc, audit_lines, intro_audit_rc, fail_fn(
+                f"{cmd_lbl} 失败（exit {rr['code']}）：{tail}")
+        _emit(on_event, {"type": "stage", "name": key, "state": "done"})
+    return True, audit_rc, audit_lines, intro_audit_rc, None
+
+
 def sync(dest, frm="", to="", on_event=None, on_progress=None, cancel=None,
-         project_dir=None):
-    """采集 → 对比 → 重建 → 导出，写成一批交付。
+         project_dir=None, skip_if_unchanged=True):
+    """采集 → 对比 → 清洗与质量门重建 → 导出，写成一批交付。
 
     锁的范围就是这一整段：入口拿、`finally` 放（中途抛异常也不会漏放）；
     拿到锁后先查「每周增量入库」是否在跑，活跃即中止让路。
@@ -419,12 +590,14 @@ def sync(dest, frm="", to="", on_event=None, on_progress=None, cancel=None,
     if lock_err:
         return {"ok": False, "error": lock_err}
     try:
-        return _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel)
+        return _sync_locked(dest, frm, to, cfg, st, on_event, on_progress,
+                            cancel, skip_if_unchanged=skip_if_unchanged)
     finally:
         lock.release()
 
 
-def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel):
+def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
+                 skip_if_unchanged=True):
     """`sync` 的正体：调用方已校验参数并持项目锁，这里只做编排。"""
     project = st["project_dir"]
     python = st["python"]
@@ -458,6 +631,7 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel):
     _emit(on_event, {"type": "phase", "name": "check"})
     _say(on_progress, "校验账号与项目…")
     raw = os.path.join(project, "output", "favorites_raw.json")
+    backup = ""
     if os.path.isfile(raw):
         backup = os.path.join(project, "work", "backup_favorites_raw_prev.json")
         try:
@@ -492,36 +666,53 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel):
         return stopped()
     info = pipeline.scan_stdout(r.get("lines") or [])
     if r["code"] != 0:
+        restored, bad_dst = _rollback_bad_raw(project, backup)
         tail = " / ".join((r.get("lines") or [])[-2:])
-        return fail("collect", f"采集失败（exit {r['code']}）：{tail or r.get('error', '')}")
+        suffix = "（已还原上一轮备份）" if restored else ""
+        return fail("collect", f"采集失败（exit {r['code']}）：{tail or r.get('error', '')}{suffix}",
+                    {"collect": {"code": r["code"], "restored_backup": restored,
+                                 "quarantined_raw": bad_dst}})
 
     acct = info.get("account") or {}
     expect = (cfg.get("expect_sec_uid") or "").strip()
     got = (acct.get("sec_uid") or "").strip()
     # 账号硬门 fail-closed：确认账号缺失、标识解析不到、标识不一致，
-    # 三种情况一律中止，绝不在「没解析到」时静默放行（V0.1.6 / F-1）。
+    # 三种情况一律中止并隔离异常 raw、还原上一轮备份（V0.1.6 / F-1 + V0.2.1）。
     if not expect:
+        restored, bad_dst = _rollback_bad_raw(project, backup)
+        suffix = "（已隔离异常快照并还原备份）" if (bad_dst or restored) else ""
         return fail("collect",
-                    "账号未确认：请先在「初始化本机环境」里校验并采用账号；"
-                    "已中止，未重建交付物。",
+                    f"账号未确认：请先在「初始化本机环境」里校验并采用账号；"
+                    f"已中止，未重建交付物。{suffix}",
                     {"collect": {"account": acct, "total": info.get("total"),
                                  "gates_ok": False,
-                                 "identity_reason": "account_not_confirmed"}})
+                                 "identity_reason": "account_not_confirmed",
+                                 "restored_backup": restored,
+                                 "quarantined_raw": bad_dst}})
     if not got:
+        restored, bad_dst = _rollback_bad_raw(project, backup)
+        suffix = "（已隔离异常快照并还原备份）" if (bad_dst or restored) else ""
         return fail("collect",
-                    "账号无法核对：本轮采集日志没有给出可比的 sec_uid"
-                    "（上游输出格式可能已变化，或 Cookie 已换号）；"
-                    "已中止，未重建交付物。请确认采集脚本与登录态。",
+                    f"账号无法核对：本轮采集日志没有给出可比的 sec_uid"
+                    f"（上游输出格式可能已变化，或 Cookie 已换号）；"
+                    f"已中止，未重建交付物。请确认采集脚本与登录态。{suffix}",
                     {"collect": {"account": acct, "total": info.get("total"),
                                  "gates_ok": False,
-                                 "identity_reason": "sec_uid_missing"}})
+                                 "identity_reason": "sec_uid_missing",
+                                 "restored_backup": restored,
+                                 "quarantined_raw": bad_dst}})
     if got != expect:
+        restored, bad_dst = _rollback_bad_raw(project, backup)
+        suffix = "（已隔离异常快照并还原上一轮备份）" if restored else (
+            "（已隔离异常快照）" if bad_dst else "")
         return fail("collect",
                     f"账号不符：本轮采集到的是「{acct.get('nickname') or '未知'}」，"
-                    f"与设置的账号不一致；已中止，未重建交付物。",
+                    f"与设置的账号不一致；已中止，未重建交付物。{suffix}",
                     {"collect": {"account": acct, "total": info.get("total"),
                                  "gates_ok": False,
-                                 "identity_reason": "mismatch"}})
+                                 "identity_reason": "mismatch",
+                                 "restored_backup": restored,
+                                 "quarantined_raw": bad_dst}})
     total = info.get("total")
     if total is None:
         try:
@@ -571,40 +762,53 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel):
                 if token.isdigit():
                     new_count = int(token)
     state["diff"] = {"code": rd["code"], "new_count": new_count}
+    cleaned = cleanup_orphans(project, snap["raw_ids"])
+    state["cleanup"] = cleaned
     _write_state(batch, state)
     _emit(on_event, {"type": "stage", "name": "diff", "state": "done",
                      "message": ("无新增" if new_count == 0 else f"新增 {new_count} 条")})
 
-    # ---- 4 重建（出表 → 笔记 → 体检）
+    rows_file = os.path.join(project, "work", "rows_merged.json")
+    if (skip_if_unchanged and not state["ids"]["new"] and new_count == 0
+            and not state["ids"]["removed"] and cleaned["total_cleaned"] == 0
+            and os.path.isfile(rows_file)):
+        for stg in ("tables", "notes", "audit", "export"):
+            _emit(on_event, {"type": "stage", "name": stg, "state": "skip"})
+        _emit(on_event, {"type": "phase", "name": "done"})
+        _say(on_progress, "")
+        state.update(stage="done", ok=True, unchanged=True, finished_at=_now())
+        shutil.rmtree(batch, ignore_errors=True)
+        pre = safe_call(preflight, frm, to, project)
+        pre_stats = pre.get("stats") if pre.get("ok") else {}
+        pre_gaps = pre.get("gaps") if pre.get("ok") else []
+        pre_total = pre.get("in_range") if pre.get("ok") else total
+        return {
+            "ok": True,
+            "unchanged": True,
+            "batch_path": "",
+            "total": pre_total,
+            "stats": pre_stats or {},
+            "gap_count": len(pre_gaps or []),
+            "gaps": pre_gaps or [],
+            "new_count": 0,
+            "removed_count": 0,
+            "collect_total": total,
+            "cleanup": cleaned,
+            "report": {},
+            "message": "本轮收藏无新增、无取消，知识库未变动，未生成重复批次目录。",
+            "state": state,
+        }
+
+    # ---- 4 重建（介绍质量门 → 出表 → 笔记 → 体检）
     _emit(on_event, {"type": "phase", "name": "rebuild"})
     kb_enabled = bool(cfg.get("kb_enabled", True))
-    audit_rc, audit_lines = None, []
-    steps = [("tables", "make_tables.py", "重建 Excel / CSV…")]
-    if kb_enabled:
-        steps += [("notes", "gen_obsidian.py", "重建知识库笔记…"),
-                  ("audit", "audit_obsidian.py", "体检知识库…")]
-    else:
-        _emit(on_event, {"type": "stage", "name": "notes", "state": "skip"})
-        _emit(on_event, {"type": "stage", "name": "audit", "state": "skip"})
-    for key, script, label in steps:
-        if cancel is not None and cancel.is_set():
-            return stopped()
-        _say(on_progress, label)
-        _emit(on_event, {"type": "stage", "name": key, "state": "start"})
-        log = os.path.join(logs, f"{key}.log")
-        rr = pipeline.run_script(python, os.path.join(project, script), [], project,
-                                 log, cancel=cancel)
-        state["logs"][key] = log
-        if rr.get("cancelled"):
-            return stopped()
-        if key == "audit":
-            audit_rc, audit_lines = rr["code"], rr.get("lines") or []
-        if rr["code"] != 0:
-            _emit(on_event, {"type": "stage", "name": key, "state": "failed"})
-            tail = " / ".join((rr.get("lines") or [])[-3:])
-            return fail("rebuild", f"{script} 失败（exit {rr['code']}）：{tail}")
-        _emit(on_event, {"type": "stage", "name": key, "state": "done"})
-    state["rebuild"] = {"ok": True, "kb_enabled": kb_enabled}
+    ok_rb, audit_rc, audit_lines, intro_audit_rc, rb_err = _run_rebuild_phase(
+        python, project, logs, kb_enabled, on_event, on_progress, cancel,
+        state, lambda m: fail("rebuild", m), stopped)
+    if not ok_rb:
+        return rb_err
+    state["rebuild"] = {"ok": True, "kb_enabled": kb_enabled,
+                        "intro_audit_rc": intro_audit_rc}
     _write_state(batch, state)
     if cancel is not None and cancel.is_set():
         return stopped()
@@ -632,7 +836,8 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel):
             project, st["kb_dir"], cfg, state.get("collect") or {},
             state.get("ids") or {}, rows, snap.get("prev_rows") or [],
             load_concepts(project), audit_rc, audit_lines,
-            kb_enabled=kb_enabled, mode="sync")
+            kb_enabled=kb_enabled, mode="sync",
+            cleanup=cleaned, intro_audit_rc=intro_audit_rc)
         kbreport.write(batch, report,
                        append_to=os.path.join(batch, manifest.REPORT_NAME))
     except Exception as e:
@@ -647,7 +852,8 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel):
     return {"ok": True, "batch_path": batch, "total": res["total"],
             "stats": res["stats"], "gap_count": len(res["gaps"]),
             "gaps": res["gaps"], "new_count": new_count,
-            "collect_total": total, "report": report, "state": state}
+            "collect_total": total, "cleanup": cleaned,
+            "report": report, "state": state}
 
 
 # ---------------------------------------------------------------- 只导出（不联网）
@@ -775,32 +981,16 @@ def _retry_locked(old, state, cfg, st, on_event, on_progress, cancel):
 
     _emit(on_event, {"type": "phase", "name": "rebuild"})
     kb_enabled = bool(cfg.get("kb_enabled", True))
-    audit_rc, audit_lines = None, []
-    steps = [("tables", "make_tables.py", "重建 Excel / CSV…")]
-    if kb_enabled:
-        steps += [("notes", "gen_obsidian.py", "重建知识库笔记…"),
-                  ("audit", "audit_obsidian.py", "体检知识库…")]
-    else:
-        _emit(on_event, {"type": "stage", "name": "notes", "state": "skip"})
-        _emit(on_event, {"type": "stage", "name": "audit", "state": "skip"})
-    for key, script, label in steps:
-        if cancel is not None and cancel.is_set():
-            return stopped()
-        _say(on_progress, label)
-        _emit(on_event, {"type": "stage", "name": key, "state": "start"})
-        log = os.path.join(logs, f"{key}.log")
-        rr = pipeline.run_script(python, os.path.join(project, script), [], project,
-                                 log, cancel=cancel)
-        new_state["logs"][key] = log
-        if rr.get("cancelled"):
-            return stopped()
-        if key == "audit":
-            audit_rc, audit_lines = rr["code"], rr.get("lines") or []
-        if rr["code"] != 0:
-            _emit(on_event, {"type": "stage", "name": key, "state": "failed"})
-            tail = " / ".join((rr.get("lines") or [])[-3:])
-            return fail(f"{script} 失败（exit {rr['code']}）：{tail}")
-        _emit(on_event, {"type": "stage", "name": key, "state": "done"})
+    raw_path = os.path.join(project, "output", "favorites_raw.json")
+    raw_list = kbreport._read_json(raw_path, []) if os.path.isfile(raw_path) else []
+    cleaned = cleanup_orphans(project, kbreport.ids_of(raw_list)) if raw_list else None
+    if cleaned is not None:
+        new_state["cleanup"] = cleaned
+    ok_rb, audit_rc, audit_lines, intro_audit_rc, rb_err = _run_rebuild_phase(
+        python, project, logs, kb_enabled, on_event, on_progress, cancel,
+        new_state, fail, stopped)
+    if not ok_rb:
+        return rb_err
     if cancel is not None and cancel.is_set():
         return stopped()
 
@@ -824,7 +1014,8 @@ def _retry_locked(old, state, cfg, st, on_event, on_progress, cancel):
             project, st["kb_dir"], cfg, new_state.get("collect") or {},
             new_state.get("ids") or {}, rows, [],
             load_concepts(project), audit_rc, audit_lines,
-            kb_enabled=kb_enabled, mode="retry")
+            kb_enabled=kb_enabled, mode="retry",
+            cleanup=cleaned, intro_audit_rc=intro_audit_rc)
         kbreport.write(batch, report,
                        append_to=os.path.join(batch, manifest.REPORT_NAME))
     except Exception as e:
@@ -838,3 +1029,54 @@ def _retry_locked(old, state, cfg, st, on_event, on_progress, cancel):
     return {"ok": True, "batch_path": batch, "total": res["total"],
             "stats": res["stats"], "gap_count": len(res["gaps"]),
             "gaps": res["gaps"], "report": report, "resumed": True}
+
+
+def transcribe_missing(ids=None, on_line=None, on_progress=None, cancel=None,
+                       project_dir=None):
+    """调用项目里的 transcribe_videos.py 转写缺失音频的视频（持项目锁防并发）。"""
+    cfg = config.load()
+    st = status(project_dir, cfg)
+    project = st.get("project_dir") or ""
+    if not st.get("project_ok") or not st.get("python_ok"):
+        return {"ok": False, "error": "项目或解释器未就绪，请先检查设置"}
+    script = detect.find_transcribe_script(project)
+    if not script:
+        return {"ok": False, "error": "当前项目缺少 transcribe_videos.py，无法在客户端转写"}
+    lock_err = _weekly_lock_check(project)
+    if lock_err:
+        return {"ok": False, "error": lock_err}
+    lock = ProjectLock(project, "client")
+    lock_err = lock.acquire()
+    if lock_err:
+        return {"ok": False, "error": lock_err}
+
+    clean_ids = [str(x).strip() for x in (ids or []) if str(x).strip()]
+    ids_path = ""
+    try:
+        args = []
+        if clean_ids:
+            work = os.path.join(project, "work")
+            os.makedirs(work, exist_ok=True)
+            ids_path = os.path.join(work, "_client_transcribe_ids.json")
+            _atomic_dump_json(ids_path, {"new_ids": clean_ids})
+            args = ["--ids-file", ids_path]
+        _say(on_progress, f"正在转写 {len(clean_ids)} 条视频…" if clean_ids else "正在转写缺失视频…")
+        log_path = os.path.join(project, "work", "client_transcribe.log")
+        r = pipeline.run_script(st["python"], script, args, project, log_path,
+                                on_line=on_line, cancel=cancel)
+        if r.get("cancelled"):
+            return {"ok": False, "cancelled": True, "code": r["code"],
+                    "log": log_path, "error": "已停止转写"}
+        if r["code"] != 0:
+            tail = " / ".join((r.get("lines") or [])[-2:])
+            return {"ok": False, "cancelled": False, "code": r["code"],
+                    "log": log_path, "error": f"转写失败（exit {r['code']}）：{tail}"}
+        return {"ok": True, "cancelled": False, "code": 0,
+                "count": len(clean_ids), "log": log_path, "lines": r.get("lines") or []}
+    finally:
+        if ids_path and os.path.isfile(ids_path):
+            try:
+                os.remove(ids_path)
+            except OSError:
+                pass
+        lock.release()
