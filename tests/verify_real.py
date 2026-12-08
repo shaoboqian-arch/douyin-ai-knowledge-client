@@ -41,7 +41,14 @@ def md_ids(root):
                 continue
             for line in open(os.path.join(base, f), encoding="utf-8").read().splitlines()[:12]:
                 if line.startswith("作品ID:"):
-                    ids.append(line.split(":", 1)[1].strip())
+                    val = line.split(":", 1)[1].strip()
+                    if val.startswith('"') and val.endswith('"'):
+                        import json as _json
+                        try:
+                            val = str(_json.loads(val))
+                        except Exception:
+                            val = val.strip('"')
+                    ids.append(val)
                     break
     return ids
 

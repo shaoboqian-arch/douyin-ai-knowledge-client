@@ -133,27 +133,34 @@ def _folder_of(row, sub=""):
 
 def _frontmatter(row, concepts, sub="", sub_hint="", extra=None):
     def q(v):
-        return str(v or "").replace("\n", " ").strip()
+        return str(v or "").replace("\r", " ").replace("\n", " ").strip()
+
+    def yq(v, max_len=None):
+        s = q(v)
+        if max_len is not None:
+            s = s[:max_len]
+        # 使用 JSON 双引号转义为合法 YAML 标量，防止 # 注释截断、特殊前缀失效与长 ID 变整数。
+        return json.dumps(s, ensure_ascii=False)
 
     lines = [
         "---",
-        f"标题: {q(row.get('标题/文案'))[:120]}",
-        f"作者: {q(row.get('作者'))}",
-        f"发布日期: {parse_date(row.get('发布时间'))}",
-        f"点赞数: {q(row.get('点赞数'))}",
-        f"类型: {q(row.get('类型'))}",
-        f"类别: {q(row.get('AI类别'))}",
-        f"子类别: {q(sub)}",
+        f"标题: {yq(row.get('标题/文案'), 120)}",
+        f"作者: {yq(row.get('作者'))}",
+        f"发布日期: {yq(parse_date(row.get('发布时间')))}",
+        f"点赞数: {yq(row.get('点赞数'))}",
+        f"类型: {yq(row.get('类型'))}",
+        f"类别: {yq(row.get('AI类别'))}",
+        f"子类别: {yq(sub)}",
     ]
     # 命中词是确定性规则的证据：写进笔记，才能逐条复核「为什么归到这个子类别」。
     if sub_hint:
-        lines.append(f"子类别依据: {q(sub_hint)}")
+        lines.append(f"子类别依据: {yq(sub_hint)}")
     lines += [
-        f"核心内容: {q(row.get('核心内容归纳'))}",
-        f"作品链接: {q(row.get('作品链接'))}",
-        f"作品ID: {q(row.get('作品ID'))}",
-        f"收藏夹: {q(row.get('收藏夹'))}",
-        f"概念: [{', '.join(concepts)}]",
+        f"核心内容: {yq(row.get('核心内容归纳'))}",
+        f"作品链接: {yq(row.get('作品链接'))}",
+        f"作品ID: {yq(row.get('作品ID'))}",
+        f"收藏夹: {yq(row.get('收藏夹'))}",
+        f"概念: [{', '.join(yq(c) for c in concepts)}]",
         "---",
         "",
     ]

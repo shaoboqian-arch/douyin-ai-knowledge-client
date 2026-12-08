@@ -177,10 +177,39 @@ def main():
             fm = t.split("---")[1] if t.startswith("---") else ""
             if any(k not in fm for k in need):
                 bad.append(r["输出路径"])
-            if f"作品ID: {r['作品ID']}" not in t:
+            if (f'作品ID: "{r["作品ID"]}"' not in t
+                    and f"作品ID: {r['作品ID']}" not in t):
                 id_bad.append(r["输出路径"])
         check("frontmatter 字段齐全", not bad, str(bad[:3]))
         check("作品ID 与明细一致", not id_bad, str(id_bad[:2]))
+
+        print("== YAML 转义防截断回归 ==")
+        import yaml
+        tricky_row = {
+            "标题/文案": '#AI实操：用 "Agent" 搞定工作流 #效率工具 #ClaudeCode',
+            "类型": "视频",
+            "作者": "@作者:测试",
+            "发布时间": "2026-11-10 12:00:00",
+            "点赞数": 99,
+            "作品ID": "7714731478025768227",
+            "作品链接": "https://www.douyin.com/video/7714731478025768227",
+            "收藏夹": "[AI]",
+            "AI相关": "是",
+            "AI类别": "AI效率办公",
+            "核心内容归纳": "含 #标签 与冒号: 还有\"双引号\"",
+        }
+        tricky_fm = manifest._frontmatter(tricky_row, ["Agent", "Claude:Code"], "提示词与模板", "Agent")
+        parsed_yaml = yaml.safe_load(tricky_fm.split("---")[1])
+        check("YAML frontmatter # 开头与中段 #话题不被截断",
+              parsed_yaml.get("标题") == tricky_row["标题/文案"])
+        check("YAML frontmatter 19位作品ID保持字符串且不丢精度",
+              isinstance(parsed_yaml.get("作品ID"), str)
+              and parsed_yaml.get("作品ID") == "7714731478025768227")
+        check("YAML frontmatter @/:/[]/引号 均完整可解析",
+              parsed_yaml.get("作者") == "@作者:测试"
+              and parsed_yaml.get("收藏夹") == "[AI]"
+              and parsed_yaml.get("核心内容") == tricky_row["核心内容归纳"]
+              and parsed_yaml.get("概念") == ["Agent", "Claude:Code"])
         hint_bad = []
         for r in items:
             if not r.get("子类别"):

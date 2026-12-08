@@ -87,7 +87,7 @@ def main():
     fm = manifest._frontmatter({"标题/文案": "x", "AI类别": "AI效率办公"}, [],
                                "提示词与模板", "提示词")
     check("frontmatter 写出规则命中词",
-          "子类别: 提示词与模板" in fm and "子类别依据: 提示词" in fm, fm[:200])
+          '子类别: "提示词与模板"' in fm and '子类别依据: "提示词"' in fm, fm[:200])
     check("依据为空时不写空字段",
           "子类别依据" not in manifest._frontmatter({}, [], "", ""))
     check("build 把 sub_hint 传进 frontmatter",
