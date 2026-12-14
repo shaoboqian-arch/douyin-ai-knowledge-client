@@ -251,7 +251,7 @@ def main():
     if "--setup" in argv or "Setup" in basename or "安装" in basename:
         import installer
         return installer.run()
-    # 主界面单实例：重复启动把已有窗口带到前台并弹海岛浅色提示（MCP / CLI / 安装器不受限）
+    # 主界面单实例：重复启动把已有窗口带到前台并弹炭灰暗色提示（MCP / CLI / 安装器不受限）
     import singleinstance
     if not singleinstance.acquire():
         raised = singleinstance.raise_existing(f"{APP_NAME}  {VERSION}")

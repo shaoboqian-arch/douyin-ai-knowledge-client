@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""现代浅色自绘控件：圆角按钮、圆角输入、阶段微标、进度条，以及 DPI / 居中 / 字体 / 图标 / Tooltip。
+"""QuotaView V3 炭灰暗色自绘控件：胶囊按钮、圆角输入、阶段微标、进度条，以及 DPI / 居中 / 字体 / 图标 / Tooltip。
 
-配色基调：瓷白底 #f6f7f9，纯白卡片 #ffffff，石墨字 #182026，深翠青主色 #0d6e66。
-保留海岛浅色对外别名与 WCAG AA 对比度（见 tests/verify_ui.py 的对比度断言）。
+配色基调：深炭黑底 #050507，卡片 #131316，纯白主胶囊 #FFFFFF，三段语义色 #73F94C / #FFCC00 / #FF453A。
+保留对外兼容别名与 WCAG AA 对比度（见 tests/verify_ui.py 的对比度断言）。
 """
 import calendar
 import ctypes
@@ -37,7 +37,7 @@ MINT_DEEP = "#73F94C"
 ON_MINT = "#050507"
 SAND = "#202028"
 BORDER = "#30303B"
-ERR = "#FF5A50"
+ERR = "#FF453A"
 ERR_BG = "#2A1214"
 ERR_BORDER = "#5A2428"
 WHITE = "#1A1A20"
