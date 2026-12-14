@@ -6,7 +6,7 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.2.1-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.2.2-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![GUI](https://img.shields.io/badge/GUI-Tkinter-19c8b9.svg)
@@ -27,6 +27,14 @@
 
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
+
+## V0.2.2 本版变更
+
+视觉统一升级为 **QuotaView V3 炭灰液态玻璃暗色风格**：
+
+- **沉浸暗色画布与层级**：切换至深炭黑底（`#050507`）、炭灰卡片（`#131316`）与柔和外框描边，接入 Windows 10/11 DWM 沉浸式暗色标题栏，移除卡片与表头内部 1px 硬分割线
+- **全胶囊控件与高对比语义色**：主/次按钮及阶段微标升级为全圆角胶囊（主操作纯白反色高对比），`6px` 胶囊进度条（健康绿 `#73F94C` 填充），进度表计数使用 `Consolas` 等宽数字，WCAG AA ≥ 4.5:1 对比度全过
+- **输入框与浮层暗化**：`10px` 圆角输入框、`Treeview` 交替行、`Tooltip` 与 `DatePicker` 日历弹层全面统一至暗色玻璃体系
 
 ## V0.2.1 本版变更
 
@@ -207,19 +215,19 @@ export-<范围>-<时间戳>/
 
 | 层级 | 技术选型 |
 |:---:|:---|
-| 语言与界面 | Python 3.12 + Tkinter 自绘（海岛浅色 · 薄荷 / 沙色） |
+| 语言与界面 | Python 3.12 + Tkinter 自绘（QuotaView V3 炭灰玻璃暗色） |
 | 打包 | PyInstaller 单文件 exe |
 | 编排 | 子进程流式读日志 + 事件驱动进度 |
 | 协议 | 本地 MCP stdio（可选） |
 
 ## 下载安装
 
-当前版本 **V0.2.1**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.2.2**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.2.1.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.2.1-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.2.2.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.2.2-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 

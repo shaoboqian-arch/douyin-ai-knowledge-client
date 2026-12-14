@@ -12,7 +12,7 @@ import mcp_config as mcpcfg
 import pipeline
 from common import APP_NAME, VERSION, DeferredCall, data_dir
 from ui_kit import (
-    ACCENT, BG, BORDER, CARD, CARD_LINE, CYAN, ERR, MUTED, PANEL, SURFACE, TEXT, WARN,
+    ACCENT, BG, BORDER, CARD, CARD_LINE, CYAN, ERR, MUTED, PANEL, SURFACE, TEXT, TRACK, WARN,
     CapsuleButton, CheckBox, RoundedEntry, Tooltip, apply_icon, apply_theme,
     center, fonts,
 )
@@ -24,13 +24,12 @@ def _card(parent, title, title_font, sub_font, subtitle=""):
     inner = tk.Frame(outer, bg=CARD, padx=20, pady=15)
     inner.pack(fill="both", expand=True)
     head = tk.Frame(inner, bg=CARD)
-    head.pack(fill="x", pady=(0, 8))
+    head.pack(fill="x", pady=(0, 12))
     tk.Label(head, text=title, font=title_font,
              bg=CARD, fg=TEXT, anchor="w").pack(side="left")
     if subtitle:
         tk.Label(head, text=subtitle, font=sub_font,
                  bg=CARD, fg=MUTED, anchor="w").pack(side="left", padx=(10, 0))
-    tk.Frame(inner, bg=CARD_LINE, height=1).pack(fill="x", pady=(0, 12))
     body = tk.Frame(inner, bg=CARD)
     body.pack(fill="both", expand=True)
     return outer, body
@@ -138,6 +137,7 @@ class Settings:
         code_box.columnconfigure(0, weight=1)
         self.preview = tk.Text(code_box, height=6, font=("Consolas", 9),
                                bg=SURFACE, fg=TEXT, insertbackground=TEXT,
+                               selectbackground=TRACK, selectforeground=TEXT,
                                relief="flat", wrap="none", padx=10, pady=8)
         self.preview.grid(row=0, column=0, sticky="ew")
         self.preview.insert("1.0", mcpcfg.fragment_text())

@@ -69,12 +69,10 @@ class ReportWindow:
 
         tk.Label(body, text="环节", font=(self.font_small[0], self.font_small[1], "bold"),
                  bg=PANEL, fg=MUTED, anchor="w").grid(
-            row=0, column=0, sticky="nw", padx=(0, 16), pady=(0, 8))
+            row=0, column=0, sticky="nw", padx=(0, 16), pady=(0, 12))
         tk.Label(body, text="结果", font=(self.font_small[0], self.font_small[1], "bold"),
                  bg=PANEL, fg=MUTED, anchor="w").grid(
-            row=0, column=1, sticky="w", pady=(0, 8))
-        tk.Frame(body, bg=CARD_LINE, height=1).grid(
-            row=1, column=0, columnspan=2, sticky="ew", pady=(0, 10))
+            row=0, column=1, sticky="w", pady=(0, 12))
         for i, item in enumerate(self.report.get("rows") or [], 2):
             state = item.get("状态")
             tk.Label(body, text=item.get("环节", ""), font=self.font_main, bg=PANEL,

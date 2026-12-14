@@ -22,10 +22,10 @@ from common import (
     prefs_path, strip_gap_prefix,
 )
 from ui_kit import (
-    ACCENT, BG, BORDER, CARD, CARD_LINE, CYAN, DONE_BG, ERR, ERR_BG, MUTED,
-    PANEL, SURFACE, TEXT, WARN,
+    ACCENT, BG, BORDER, CARD, CARD_LINE, CYAN, DONE_BG, ERR, ERR_BG, ERR_BORDER,
+    MUTED, PANEL, ROW_ALT, SURFACE, TEXT, TRACK, WARN,
     CapsuleButton, DatePicker, PhaseBadge, ProgressBar, RoundedEntry, Tooltip,
-    apply_icon, apply_theme, center, fonts,
+    apply_icon, apply_theme, center, fonts, num_font,
 )
 
 W = 780
@@ -73,8 +73,7 @@ def _card(parent, title, title_font):
     inner = tk.Frame(outer, bg=CARD, padx=20, pady=15)
     inner.pack(fill="both", expand=True)
     tk.Label(inner, text=title, font=title_font,
-             bg=CARD, fg=TEXT, anchor="w").pack(fill="x", pady=(0, 8))
-    tk.Frame(inner, bg=CARD_LINE, height=1).pack(fill="x", pady=(0, 12))
+             bg=CARD, fg=TEXT, anchor="w").pack(fill="x", pady=(0, 12))
     body = tk.Frame(inner, bg=CARD)
     body.pack(fill="both", expand=True)
     return outer, body
@@ -203,7 +202,7 @@ class App:
         self.first_hint.grid(row=3, column=0, sticky="ew", pady=(10, 0))
         self.first_hint.grid_remove()
 
-        self.prog = ProgressBar(f, height=8)
+        self.prog = ProgressBar(f, height=6)
         self.prog.grid(row=4, column=0, sticky="ew", pady=(12, 0))
         self.prog.grid_remove()
 
@@ -291,7 +290,7 @@ class App:
             tk.Label(tbl, text=name, font=self.font_small, fg=TEXT, bg=BG,
                      anchor="w").grid(row=i, column=0, sticky="w", pady=1)
             for j, key in enumerate(("total", "ok", "gap"), 1):
-                v = tk.Label(tbl, text="0", font=(self.family, 9, "bold"), fg=TEXT, bg=BG,
+                v = tk.Label(tbl, text="0", font=num_font(10), fg=TEXT, bg=BG,
                              anchor="e")
                 v.grid(row=i, column=j, sticky="e", padx=(0, 8 if j < 3 else 0), pady=1)
                 self.cell[(g, key)] = v
@@ -313,7 +312,7 @@ class App:
         self.tree.column("name", width=480, minwidth=240, anchor="w", stretch=True)
         self.tree.column("reason", width=180, minwidth=150, anchor="w", stretch=False)
         self.tree.tag_configure("even", background=CARD)
-        self.tree.tag_configure("odd", background="#FAFBFD")
+        self.tree.tag_configure("odd", background=ROW_ALT)
         self._tree_font = tkfont.Font(root=self.root, font=self.font_small)
         self._reclip_job = None
         self.tree_sb = ttk.Scrollbar(p, orient="vertical", command=self.tree.yview)
@@ -331,7 +330,7 @@ class App:
         self.tree.bind("<Return>", self._open_gap)
         self.tree.bind("<Double-1>", self._open_gap)
 
-        self.hint = tk.Frame(p, bg=ERR_BG, highlightbackground="#F5C2C0",
+        self.hint = tk.Frame(p, bg=ERR_BG, highlightbackground=ERR_BORDER,
                              highlightthickness=1, padx=12, pady=8)
         self.hint.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
         self.hint_label = tk.Label(self.hint, text="", font=self.font_small,
@@ -480,6 +479,7 @@ class App:
         win.configure(bg=BG)
         win.minsize(640, 420)
         apply_icon(win)
+        apply_theme(win)
         project = config.load().get("project_dir", "")
         tr_ids = [str(it.get("作品ID") or "").strip() for it in self.gaps
                   if str(it.get("作品ID") or "").strip() and "语音转写" in str(it.get("原因") or "")]
@@ -522,7 +522,9 @@ class App:
         box_wrap.grid(row=2, column=0, sticky="nsew")
         box_wrap.columnconfigure(0, weight=1)
         box_wrap.rowconfigure(0, weight=1)
-        box = tk.Text(box_wrap, font=self.font_small, bg=PANEL, fg=TEXT, relief="flat",
+        box = tk.Text(box_wrap, font=self.font_small, bg=PANEL, fg=TEXT,
+                      insertbackground=TEXT, selectbackground=TRACK,
+                      selectforeground=TEXT, relief="flat",
                       wrap="word", padx=12, pady=10, height=10)
         sb = ttk.Scrollbar(box_wrap, orient="vertical", command=box.yview)
         box.configure(yscrollcommand=sb.set)

@@ -23,26 +23,32 @@ except ImportError:  # 无桌面环境时仍可跑配色对比度等纯计算测
 
 from common import pointer_inside
 
-# 现代浅色配色（WCAG AA 全过）
-BG = "#F6F7F9"
-TEXT = "#182026"
-MUTED = "#525D6B"
-MINT = "#0D6E66"
-MINT_HI = "#095952"
-MINT_BG = "#E6F4F2"
-# 非文本元素（进度条填充、日历箭头 hover）要用深薄荷；保留字面量与对比度门禁兼容。
-MINT_DEEP = "#0b6f66"
-# 主按钮文字：纯白在深翠青上 6.11:1（悬停 8.20:1）。
-ON_MINT = "#FFFFFF"
-SAND = "#EEF0F4"
-BORDER = "#D8DDE6"
-ERR = "#B42318"
-ERR_BG = "#FEF3F2"
-WHITE = "#FFFFFF"
-PAPER = "#FFFFFF"
-GREEN = "#157347"
-WARN = "#9A4D00"
-TRACK = "#E2E6ED"
+# QuotaView V3 炭灰液态玻璃暗色配色（WCAG AA 全过）
+BG = "#050507"
+TEXT = "#FFFFFF"
+MUTED = "#9E9EA8"
+MINT = "#FFFFFF"
+MINT_HI = "#E4E4EA"
+MINT_PRESS = "#CACAD4"
+MINT_BG = "#162A14"
+# 非文本元素（进度条填充、日历箭头 hover、完成态文字）使用 QuotaView 健康绿
+MINT_DEEP = "#73F94C"
+# 主按钮文字：纯黑炭底在纯白主胶囊上 20.0:1
+ON_MINT = "#050507"
+SAND = "#202028"
+BORDER = "#30303B"
+ERR = "#FF5A50"
+ERR_BG = "#2A1214"
+ERR_BORDER = "#5A2428"
+WHITE = "#1A1A20"
+PAPER = "#17171C"
+GREEN = "#73F94C"
+WARN = "#FFCC00"
+TRACK = "#2E2E38"
+BAR_TRACK = "#525252"
+ROW_ALT = "#18181E"
+TOOLTIP_BG = "#2B2B2B"
+TOOLTIP_BORDER = "#3B3B3B"
 
 # 兼容别名，少改其它页面的 import / 引用
 ACCENT = MINT
@@ -50,10 +56,10 @@ ACCENT_HI = MINT_HI
 ON_ACCENT = ON_MINT
 CYAN = GREEN
 DONE_BG = MINT_BG
-PANEL = PAPER
-SURFACE = SAND
-CARD = PAPER
-CARD_LINE = "#E3E7EE"
+PANEL = "#131316"
+SURFACE = "#1C1C22"
+CARD = "#131316"
+CARD_LINE = "#24242C"
 
 # 字体族唯一真源：fonts() 探测到系统可用的 CJK 字体后写入；所有控件的默认字体都读它，
 # 避免「一部分走 fonts()、一部分写死字体名」造成同一窗口里两套字族。
@@ -111,12 +117,43 @@ def apply_icon(root):
         pass
 
 
+def num_font(size=10, bold=True):
+    """等宽数字字体（对齐 QuotaView tabular-nums 排版）。"""
+    return ("Consolas", int(size), "bold") if bold else ("Consolas", int(size))
+
+
+def apply_dark_titlebar(win):
+    """Windows 10/11 沉浸式暗色标题栏与外框颜色（#050507 / #24242C）。"""
+    if os.name != "nt":
+        return
+    try:
+        if win.wm_overrideredirect():
+            return
+    except Exception:
+        pass
+    try:
+        import ctypes
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        dwm = ctypes.windll.dwmapi
+        val = ctypes.c_int(1)
+        for attr in (20, 19):
+            dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
+        cap = ctypes.c_int(0x00070505)  # BGR of #050507
+        dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cap), ctypes.sizeof(cap))
+        brd = ctypes.c_int(0x002C2424)  # BGR of #24242C
+        dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(brd), ctypes.sizeof(brd))
+    except Exception:
+        pass
+
+
 def apply_theme(root):
-    """浅色极简底 + ttk 控件跟着走（优先 clam 以支持扁平表头与滚动条）。"""
+    """QuotaView V3 炭灰玻璃暗色主题 + ttk 扁平表头与细滚动条。"""
     try:
         root.configure(bg=BG)
     except tk.TclError:
         pass
+    apply_dark_titlebar(root)
     style = ttk.Style(root)
     try:
         style.theme_use("clam")
@@ -136,24 +173,27 @@ def apply_theme(root):
         style.map("TButton", background=[("active", TRACK)])
         style.configure("TEntry", fieldbackground=WHITE, foreground=TEXT,
                         insertcolor=TEXT, bordercolor=BORDER)
-        style.configure("Treeview", background=WHITE, fieldbackground=WHITE,
-                        foreground=TEXT, bordercolor=BORDER, lightcolor=BORDER,
-                        darkcolor=BORDER, borderwidth=1, relief="solid", rowheight=28)
+        style.configure("TCombobox", fieldbackground=WHITE, background=SAND,
+                        foreground=TEXT, bordercolor=BORDER, arrowcolor=MUTED,
+                        selectbackground=MINT_BG, selectforeground=TEXT)
+        style.configure("Treeview", background=CARD, fieldbackground=CARD,
+                        foreground=TEXT, bordercolor=CARD_LINE, lightcolor=CARD_LINE,
+                        darkcolor=CARD_LINE, borderwidth=1, relief="solid", rowheight=30)
         style.map("Treeview", background=[("selected", MINT_BG)],
                   foreground=[("selected", TEXT)])
-        style.configure("Treeview.Heading", background=SAND, foreground=MUTED,
-                        bordercolor=BORDER, lightcolor=SAND, darkcolor=SAND,
+        style.configure("Treeview.Heading", background=SURFACE, foreground=MUTED,
+                        bordercolor=CARD_LINE, lightcolor=SURFACE, darkcolor=SURFACE,
                         relief="flat", padding=(10, 6), font=(FONT_FAMILY, 9, "bold"))
         style.map("Treeview.Heading",
                   background=[("active", TRACK)],
                   foreground=[("active", TEXT)])
         for name in ("TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"):
-            style.configure(name, background="#CFD6E0", troughcolor=BG, bordercolor=BG,
-                            lightcolor="#CFD6E0", darkcolor="#CFD6E0",
-                            arrowcolor=MUTED, relief="flat", width=10, gripcount=0)
-            style.map(name, background=[("active", "#B5BFCE")],
+            style.configure(name, background="#3A3A44", troughcolor=BG, bordercolor=BG,
+                            lightcolor="#3A3A44", darkcolor="#3A3A44",
+                            arrowcolor=MUTED, relief="flat", width=8, gripcount=0)
+            style.map(name, background=[("active", "#525260")],
                       arrowcolor=[("active", TEXT)])
-        style.configure("TProgressbar", troughcolor=TRACK, background=MINT)
+        style.configure("TProgressbar", troughcolor=BAR_TRACK, background=MINT_DEEP)
     except tk.TclError:
         pass
 
@@ -182,10 +222,10 @@ def _bezier_xy(s, p1, p2):
 
 
 def ease_out(t):
-    """cubic-bezier(0.23, 1, 0.32, 1)，用于 UI 出现与位移。"""
+    """cubic-bezier(0.22, 1, 0.36, 1)，QuotaView V3 阻尼曲线。"""
     t = 0.0 if t < 0 else 1.0 if t > 1 else t
     lo, hi = 0.0, 1.0
-    p1, p2 = (0.23, 1.0), (0.32, 1.0)
+    p1, p2 = (0.22, 1.0), (0.36, 1.0)
     for _ in range(14):
         mid = (lo + hi) / 2.0
         x, _y = _bezier_xy(mid, p1, p2)
@@ -273,9 +313,9 @@ else:
                 self.tip = tk.Toplevel(self.widget)
                 self.tip.wm_overrideredirect(True)
                 self.tip.wm_geometry(f"+{x}+{y}")
-                self.tip.configure(bg=BORDER)
+                self.tip.configure(bg=TOOLTIP_BORDER)
                 tk.Label(self.tip, text=text, justify="left", wraplength=460,
-                         background=PAPER, foreground=TEXT,
+                         background=TOOLTIP_BG, foreground=TEXT,
                          relief="flat", borderwidth=0, font=self.font,
                          padx=10, pady=8).pack(padx=1, pady=1)
             except (tk.TclError, OSError):
@@ -431,20 +471,20 @@ else:
             elif self._primary:
                 fill = _lerp_color(MINT, MINT_HI, lift)
                 if press:
-                    fill = _lerp_color(fill, "#074741", press)
+                    fill = _lerp_color(fill, MINT_PRESS, press)
                 fg, border, bw = ON_MINT, fill, 1
             elif self._subtle:
-                fill = _lerp_color(WHITE, SAND, lift)
+                fill = _lerp_color(CARD, SURFACE, lift)
                 if press:
                     fill = _lerp_color(fill, TRACK, press)
                 fg = _lerp_color(MUTED, TEXT, lift)
                 border, bw = "", 0
             else:
-                fill = _lerp_color("#F8F9FB", SAND, lift)
+                fill = _lerp_color("#1E1E26", "#2A2A35", lift)
                 if press:
-                    fill = _lerp_color(fill, TRACK, press)
+                    fill = _lerp_color(fill, "#363644", press)
                 fg = TEXT
-                border = _lerp_color("#CFD6E0", "#B5BFCE", lift)
+                border = _lerp_color("#2E2E3A", "#464656", lift)
                 bw = 1
 
             # 与 RoundedEntry(y=2..h-2) 严格等高对齐，悬停轻抬 1px。
@@ -457,7 +497,7 @@ else:
                 bw_s, bh_s = (x2 - x1) * scale, (y2 - y1) * scale
                 x1, x2 = cx - bw_s / 2.0, cx + bw_s / 2.0
                 y1, y2 = cy - bh_s / 2.0, cy + bh_s / 2.0
-            r = min(8.0, max(2.0, (y2 - y1) / 2.0))
+            r = max(2.0, (y2 - y1) / 2.0)
             if border:
                 _round_rect(self, x1, y1, x2, y2, r, fill=fill, outline=border, width=bw)
             else:
@@ -577,7 +617,7 @@ else:
                 self, font=font, width=width, bd=0, highlightthickness=0,
                 relief="flat", bg=WHITE, fg=TEXT, insertbackground=TEXT,
                 readonlybackground=WHITE, disabledbackground=WHITE,
-                disabledforeground=MUTED, selectbackground=MINT_BG,
+                disabledforeground=MUTED, selectbackground=TRACK,
                 selectforeground=TEXT, **kw)
             self.entry.place(x=12, y=6, width=self._min_w - 24, height=24)
             self._ph = tk.Label(self, text=placeholder, bg=WHITE, fg=MUTED, font=font,
@@ -681,10 +721,10 @@ else:
             if self._focus:
                 outline, width = MINT, 2
             elif self._hover:
-                outline, width = "#B5BFCE", 1
+                outline, width = "#4A4A58", 1
             else:
                 outline, width = BORDER, 1
-            _round_rect(c, 1, 2, w - 1, h - 2, 8.0, fill=WHITE, outline=outline, width=width)
+            _round_rect(c, 1, 2, w - 1, h - 2, 10.0, fill=WHITE, outline=outline, width=width)
 
         def get(self):
             return self.entry.get()
@@ -798,13 +838,13 @@ else:
                 track, outline = SAND, BORDER
                 knob, knob_line, shadow = MUTED, BORDER, TRACK
             elif self._value:
-                track = MINT_HI if self._hover else MINT
-                outline = MINT
-                knob, knob_line, shadow = WHITE, MINT_BG, TRACK
+                track = "#85FB63" if self._hover else MINT_DEEP
+                outline = track
+                knob, knob_line, shadow = TEXT, MINT_BG, "#143010"
             else:
                 track = TRACK if self._hover else SAND
                 outline = BORDER
-                knob, knob_line, shadow = WHITE, BORDER, TRACK
+                knob, knob_line, shadow = MINT_HI, BORDER, PANEL
 
             _round_rect(self, 1, 1, w - 1, h - 1, r - 1, fill=track, outline=outline)
 
@@ -915,14 +955,15 @@ else:
             if h <= 1:
                 h = int(self._box_h)
             if self._mode == "now":
-                fill, fg = MINT, ON_MINT
+                fill, fg, outline = MINT, ON_MINT, ""
             elif self._mode == "done":
-                fill, fg = MINT_BG, MINT
+                fill, fg, outline = MINT_BG, MINT_DEEP, "#264C22"
             elif self._mode == "failed":
-                fill, fg = ERR_BG, ERR
+                fill, fg, outline = ERR_BG, ERR, ERR_BORDER
             else:
-                fill, fg = SAND, MUTED
-            _round_rect(self, 1, 1, w - 1, h - 1, 6.0, fill=fill, outline="")
+                fill, fg, outline = SAND, MUTED, BORDER
+            _round_rect(self, 1, 1, w - 1, h - 1, max(2.0, (h - 2) / 2.0),
+                        fill=fill, outline=outline)
             self.create_text(w / 2, h / 2, text=self._text, fill=fg, font=self._font)
 
 
@@ -989,18 +1030,24 @@ else:
             w = int(self.winfo_width() or 100)
             h = int(self.winfo_height() or (self._h + 4))
             y1, y2 = 2, h - 2
-            _round_rect(self, 0, y1, w, y2, (y2 - y1) / 2, fill=TRACK, outline="")
+            rad = max(2.0, (y2 - y1) / 2.0)
             if self._mode == "indeterminate":
+                _round_rect(self, 0, y1, w, y2, rad, fill=BAR_TRACK, outline="")
                 span = max(24, int(w * 0.28))
                 travel = max(1, w - span)
                 x = int((self._pulse / 120.0) * travel)
-                _round_rect(self, x, y1, x + span, y2, (y2 - y1) / 2,
+                _round_rect(self, x, y1, x + span, y2, rad,
                             fill=MINT_DEEP, outline="")
             else:
                 ratio = min(1.0, self._value / float(self._maximum or 1))
-                if ratio > 0:
-                    _round_rect(self, 0, y1, max(8, int(w * ratio)), y2,
-                                (y2 - y1) / 2, fill=MINT_DEEP, outline="")
+                if ratio <= 0:
+                    _round_rect(self, 0, y1, w, y2, rad, fill=BAR_TRACK, outline="")
+                elif ratio >= 1.0:
+                    _round_rect(self, 0, y1, w, y2, rad, fill=MINT_DEEP, outline="")
+                else:
+                    fw = max(8, min(w - 6, int(w * ratio)))
+                    _round_rect(self, 0, y1, fw, y2, rad, fill=MINT_DEEP, outline="")
+                    _round_rect(self, fw + 2, y1, w, y2, rad, fill=BAR_TRACK, outline="")
 
 
     class DatePicker:
@@ -1191,7 +1238,7 @@ else:
                     if d == selected:
                         cell.configure(bg=MINT, fg=ON_MINT, cursor="hand2")
                     elif d == today:
-                        cell.configure(bg=MINT_BG, fg=MINT, cursor="hand2")
+                        cell.configure(bg=MINT_BG, fg=MINT_DEEP, cursor="hand2")
                     else:
                         cell.configure(cursor="hand2")
                     cell._rest_bg = cell.cget("bg")

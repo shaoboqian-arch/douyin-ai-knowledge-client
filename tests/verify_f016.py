@@ -229,7 +229,7 @@ def test_f4(root):
 def test_f5_f12():
     print("== F-5 / F-12 非文本对比度 ==")
     kit = read("src/ui_kit.py")
-    check("深薄荷 token 存在", 'MINT_DEEP = "#0b6f66"' in kit)
+    check("非文本强调色 token 存在", 'MINT_DEEP = "#73F94C"' in kit)
     for name, bg, need in (("日历箭头 hover / SAND", ui_kit.SAND, 3.0),
                            ("进度条 / TRACK", ui_kit.TRACK, 3.0),
                            ("进度条 / BG", ui_kit.BG, 3.0),
