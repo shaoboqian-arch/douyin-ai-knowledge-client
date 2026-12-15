@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="four-piece-generator" content="fde-four-piece-v1">
+<title>抖音收藏整理（douyin-ai-knowledge-client） · 更新日志</title>
+<style>
+:root {
+  --font: "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --r-card: 14px;
+  --r-sm: 8px;
+  --r-pill: 999px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #050507;
+  --panel: rgba(14, 14, 17, 0.92);
+  --card: rgba(255, 255, 255, 0.075);
+  --card-hover: rgba(255, 255, 255, 0.12);
+  --pill: rgba(255, 255, 255, 0.08);
+  --rim-top: rgba(255, 255, 255, 0.14);
+  --rim-bot: rgba(255, 255, 255, 0.05);
+  --line: rgba(255, 255, 255, 0.09);
+  --t1: #FFFFFF;
+  --t2: #A1A1A6;
+  --t3: #8E8E93;
+  --ok: #73F94C;
+  --ok-bg: rgba(115, 249, 76, 0.12);
+  --info: #64D2FF;
+  --info-bg: rgba(100, 210, 255, 0.12);
+  --warn: #FFCC00;
+  --warn-bg: rgba(255, 204, 0, 0.12);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F2F2F7;
+  --panel: rgba(255, 255, 255, 0.92);
+  --card: rgba(255, 255, 255, 0.90);
+  --card-hover: rgba(255, 255, 255, 0.98);
+  --pill: rgba(0, 0, 0, 0.05);
+  --rim-top: rgba(255, 255, 255, 0.85);
+  --rim-bot: rgba(0, 0, 0, 0.06);
+  --line: rgba(0, 0, 0, 0.08);
+  --t1: #1C1C1E;
+  --t2: #5F5F65;
+  --t3: #6E6E73;
+  --ok: #1F8F43;
+  --ok-bg: rgba(52, 199, 89, 0.14);
+  --info: #007AFF;
+  --info-bg: rgba(0, 122, 255, 0.10);
+  --warn: #B16B00;
+  --warn-bg: rgba(255, 204, 0, 0.18);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--t1);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.62;
+  -webkit-font-smoothing: antialiased;
+}
+.num, .mono { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); font-size: 12px; }
+a { color: var(--info); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 24px 22px 52px; }
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.b-info { background: var(--info-bg); color: var(--info); }
+.b-ok { background: var(--ok-bg); color: var(--ok); }
+.b-warn { background: var(--warn-bg); color: var(--warn); }
+.b-muted { background: var(--pill); color: var(--t2); }
+.subtitle { margin-top: 6px; color: var(--t2); font-size: 13px; max-width: 780px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.nav-link, .btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--pill);
+  color: var(--t1);
+  border-radius: var(--r-sm);
+  padding: 6px 12px;
+  font-size: 12px;
+  font-family: var(--font);
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.16s var(--ease), transform 0.12s var(--ease);
+}
+.nav-link:hover, .btn:hover { background: var(--card-hover); text-decoration: none; }
+.nav-link.is-cur { background: var(--info-bg); color: var(--info); border-color: transparent; font-weight: 600; }
+.btn:active { transform: scale(0.98); }
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.kpi {
+  background: var(--card);
+  border-radius: var(--r-card);
+  padding: 12px 14px;
+  border-top: 0.5px solid var(--rim-top);
+  border-bottom: 0.5px solid var(--rim-bot);
+  box-shadow: var(--shadow);
+}
+.kpi-k { color: var(--t3); font-size: 11px; margin-bottom: 4px; }
+.kpi-v { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; word-break: break-word; }
+.section {
+  background: var(--panel);
+  border-radius: var(--r-card);
+  border-top: 0.5px solid var(--rim-top);
+  border-bottom: 0.5px solid var(--rim-bot);
+  box-shadow: var(--shadow);
+  padding: 16px 18px;
+  margin-bottom: 14px;
+}
+.section h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.prose p { margin: 0 0 8px; color: var(--t2); }
+.prose p:last-child { margin-bottom: 0; }
+.cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.sub-card {
+  background: var(--card);
+  border-radius: var(--r-sm);
+  padding: 12px 14px;
+  border-top: 0.5px solid var(--rim-top);
+  border-bottom: 0.5px solid var(--rim-bot);
+}
+.sub-card h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--t1); }
+.sub-card ul { margin: 0; padding-left: 16px; color: var(--t2); font-size: 12px; }
+.sub-card li { margin: 3px 0; }
+.sub-card p { margin: 0; color: var(--t2); font-size: 12px; }
+pre.tree, pre.cmd {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--r-sm);
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-x: auto;
+  color: var(--t1);
+}
+.cmd-block + .cmd-block { margin-top: 10px; }
+.cmd-label { font-size: 11px; color: var(--t3); margin-bottom: 4px; font-weight: 600; }
+.tbl-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; min-width: 520px; }
+th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t3);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  color: var(--t2);
+}
+tr:last-child td { border-bottom: none; }
+td.k-col { font-weight: 600; color: var(--t1); white-space: nowrap; }
+td.mono { font-family: var(--mono); font-size: 12px; color: var(--t1); white-space: nowrap; }
+ul.rules { margin: 0; padding-left: 18px; color: var(--t2); }
+ul.rules li { margin: 5px 0; }
+.notice {
+  background: var(--warn-bg);
+  color: var(--t1);
+  border-radius: var(--r-sm);
+  padding: 10px 14px;
+  font-size: 12px;
+  margin-bottom: 14px;
+}
+.notice b { color: var(--warn); }
+details.month-group {
+  background: var(--card);
+  border-radius: var(--r-sm);
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-top: 0.5px solid var(--rim-top);
+  border-bottom: 0.5px solid var(--rim-bot);
+}
+details.month-group summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--t1);
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.commit-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.commit-row {
+  display: grid;
+  grid-template-columns: 88px 74px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.commit-row:first-child { border-top: none; padding-top: 0; }
+.c-date { font-family: var(--mono); color: var(--t3); font-variant-numeric: tabular-nums; }
+.c-hash { font-family: var(--mono); color: var(--info); font-variant-numeric: tabular-nums; }
+.c-msg { color: var(--t2); word-break: break-word; }
+.foot { margin-top: 16px; color: var(--t3); font-size: 11px; text-align: right; }
+@media (max-width: 640px) {
+  .commit-row { grid-template-columns: 1fr; gap: 2px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div>
+      <div class="title-row">
+        <h1>抖音收藏整理（douyin-ai-knowledge-client） · 更新日志</h1>
+        <span class="badge b-info">#16-2</span>
+        <span class="badge b-ok">V0.2.2</span>
+        <span class="badge b-ok">公开</span>
+      </div>
+      <div class="subtitle">按时间倒序整理 抖音收藏整理 的版本变更摘要、发布标签与可追溯仓库提交记录。</div>
+    </div>
+    <nav class="actions" aria-label="四件套导航">
+      <a href="项目结构介绍.html" class="nav-link">项目结构介绍</a>
+      <a href="更新日志.html" class="nav-link is-cur">更新日志</a>
+      <a href="README.md" class="nav-link">README.md</a>
+      <button type="button" class="btn" id="themeBtn">切换主题</button>
+    </nav>
+  </header>
+
+  <section class="kpi-grid">
+    <div class="kpi"><div class="kpi-k">当前里程碑</div><div class="kpi-v">V0.2.2（QuotaView V3 炭灰玻璃，Release v0.2.2）</div></div>
+    <div class="kpi"><div class="kpi-k">可追溯记录</div><div class="kpi-v">21 条</div></div>
+    <div class="kpi"><div class="kpi-k">版本 / 标签</div><div class="kpi-v">3 个</div></div>
+    <div class="kpi"><div class="kpi-k">最近记录日期</div><div class="kpi-v">2026-12-14</div></div>
+  </section>
+
+  <div class="notice"><b>口径说明：</b>源码提交、构建产物、公开 Release 与实机验收属于不同阶段；本页按时间倒序展示仓库实际可追溯记录，不以源码提交代替线上或实机验收。</div>
+  <section class="section"><h2>版本变更摘要</h2><div class="cards-grid"><article class="sub-card"><h3>V0.2.2 本版变更</h3><ul><li>视觉统一升级为 QuotaView V3 炭灰液态玻璃暗色风格：</li><li>沉浸暗色画布与层级：切换至深炭黑底（#050507）、炭灰卡片（#131316）与柔和外框描边，接入 Windows 10/11 DWM 沉浸式暗色标题栏，移除卡片与表头内部 1px 硬分割线</li><li>全胶囊控件与高对比语义色：主/次按钮及阶段微标升级为全圆角胶囊（主操作纯白反色高对比），6px 胶囊进度条（健康绿 #73F94C 填充），进度表计数使用 Consolas 等宽数字，WCAG AA ≥ 4.5:1 对比度全过</li><li>输入框与浮层暗化：10px 圆角输入框、Treeview 交替行、Tooltip 与 DatePicker 日历弹层全面统一至暗色玻璃体系</li></ul></article><article class="sub-card"><h3>V0.2.1 本版变更</h3><ul><li>与知识库主工程能力拉平，强化防覆盖、真实清洗与客户端内运维体验：</li><li>质量门与真实孤儿清洗：全仓同步与续跑重建阶段接入 write_intros.py --audit 质量门（若项目存在），并在重建前按 output/favorites_raw.json 有效 ID 清洗 merged_ai.jsonl、intros_100.json、intro_meta.json、intro_pending.json、concepts_merged.json 与 work/transcripts/*.txt；入库报告按实洗计数如实汇报</li><li>账号不符无损回滚与无变动短路：sec_uid 缺失/不符时自动把错误 favorites_raw.json 隔离至 work/wrong_account_snapshot_*.json 并从 backup_favorites_raw_prev.json 还原；0 新增且 0 取消时「全仓同步」默认短路（--cli --sync --force-rebuild 可强制重建），不再生成重复批次目录</li><li>启动计数同步 &amp; 非系统盘发现：若 work/rows_merged.json 比上次导出批次更新，启动恢复后自动拉取最新预检计数；「自动发现」支持非系统本地盘符浅层扫描</li><li>补加工与 Cookie 续登拉平：初始化/设置页「校验账号」旁新增「扫码续登」（仅调用专用续登脚本并自动触发账号校验）；「补加工」AI 指令对齐 write_intros.py --prepare/--apply/--audit 与 rebuild_deliverables.py，并支持直接调用 transcribe_videos.py 转写缺失视频</li></ul></article><article class="sub-card"><h3>V0.2.0 本版变更</h3><ul><li>操作职责更清晰，不再为了核对状态被迫写出一批文件：</li><li>顶栏新增只读「刷新数据」（放在「⚠️ 全仓同步」右侧）：外部 AI 补完待加工条目后，点一次「刷新数据」只读重刷本机项目与知识库最新统计与待加工清单（秒级、不联网采集、不生成文件夹）；engine.preflight() 同步返回分组统计、完整待加工明细与作品链接</li><li>动作名与结果栏零歧义：「仅导出」改名为「导出文件夹」（明确按作品发布日期整理出批次文件夹）；结果栏「打开」改名为「打开文件夹」</li><li>结果面板常驻且自动紧凑：取消单向「收起」按钮，跑完或刷新后计数与状态常驻展示；当待加工归零时不再显示空白大列表，自动收成紧凑提示「全部条目已就绪，无待加工项」</li><li>V0.1.8 的窗口子系统消除黑框、待加工判定收紧与补加工 AI 指令全部保留。</li></ul></article><article class="sub-card"><h3>V0.1.8 本版变更</h3><ul><li>双击不再多出一个黑色终端窗口。</li><li>根因：exe 是控制台子系统，而系统默认终端是 Windows Terminal。双击时 Windows 把控制台交给 WT</li><li>开一个窗口，程序里的 ShowWindow(GetConsoleWindow()) 在 ConPTY 下拿到的是 0×0 的</li><li>PseudoConsoleWindow，对它无效，窗口就一直留着</li><li>改法：改用窗口子系统（--windowed，spec console=False），双击时不再申请控制台，终端窗口从源头消失</li><li>连带两处派生进程：安装器的 PowerShell、MCP 连通性自检的 exe 都加 CREATE_NO_WINDOW，</li><li>否则它们会自己弹框；无控制台时 stdout/stderr 兜底到 devnull</li><li>代价：GUI 程序在 cmd 里直接运行不会等待提示符（PowerShell / bash / 管道调用不受影响）</li></ul></article><article class="sub-card"><h3>V0.1.7 本版变更</h3><ul><li>按 2026-11-18 的裁决与自查清单整改：去掉不该管的门禁、把用时说准、补上并发与单实例两处缺口。</li><li>条数下限整体移除：采集到多少就是多少，不再按条数中止（上游拿不到「这轮新增了几条」，</li><li>这条路只能靠猜），风险改由《导出报告》的新增 / 取消差集揭示；账号硬门保持不变</li><li>话术改成等比时间：「⚠️ 全仓同步」说明为必做的一次全收藏扫描，每条收藏约 1 秒、用时随收藏数等比，不再写死固定分钟数</li><li>主界面单实例：重复双击只带回已有窗口并提示「已经在运行了」，不再开第二个窗口；MCP / CLI / 安装器不受限</li><li>项目锁：与「每周增量入库」编排互斥，两条编排不再并发写同一知识库；锁在入口拿、finally 放，中途异常也不漏放</li><li>黑窗判定修好：按 exe 路径判断控制台是否只属本程序树，不再只数进程数（单文件模式恒为 2 个进程，以前从来藏不掉）</li><li>账号解析不再被杂行覆盖：自述账号行优先，其余带 sec_uid 的日志行不再盖掉它</li></ul></article><article class="sub-card"><h3>V0.1.6 本版变更</h3><ul><li>对着 V0.1.5 的 F-1~F-12 缺陷清单逐条复核、整改，并把每一项钉进新的第 15 步「F 清单闭环」门禁。</li><li>账号硬门不再放行：采集日志解析不到 sec_uid 或账号不一致时立刻中止；身份没核对过的旧批次也不能靠续跑绕过</li><li>报告不伪称身份：续跑时 sec_uid 未复核就如实标注，不再写「匹配」</li><li>界面不再卡主线程：日期范围预检与设置页库现状统计移到后台线程，点动作按钮复用刚算过的结果</li><li>键盘与日历：长按空格 / 回车只触发一次；日历内 Tab 可到「清除 / 回到不限」，清除后立即刷新范围提示</li><li>浅色主题对比度：进度条填充与翻月箭头 hover 改用深薄荷，非文本对比度 ≥ 3:1</li><li>安装与掩码：路径含单引号也能建快捷方式；附属项失败会明确报出（覆盖升级时仍指向本版程序的旧快捷方式视为已就位）；昵称为空时账号框显示掩码</li><li>文档与截图：README / 工程说明改为海岛浅色口径，界面截图按本版重拍</li></ul></article></div></section>
+  <section class="section"><h2>版本标签与发布记录</h2><div class="tbl-wrap"><table><thead><tr><th>标签 / 版本</th><th>日期</th><th>说明</th></tr></thead><tbody><tr><td class="mono">v0.2.2</td><td class="mono">2026-12-14</td><td>V0.2.2：QuotaView V3 炭灰玻璃视觉升级</td></tr><tr><td class="mono">v0.2.1</td><td class="mono">2026-12-07</td><td>V0.2.1 · 质量门与孤儿清洗、账号不符自动还原与扫码续登</td></tr><tr><td class="mono">v0.2.0</td><td class="mono">2026-11-20</td><td>V0.2.0 · 新增「刷新数据」，动作语义更清晰</td></tr></tbody></table></div></section>
+  <section class="section"><h2>可追溯变更时间轴（按月倒序）</h2><details class="month-group" open><summary><span>2026-12</span><span class="badge b-muted num">4 条</span></summary><div class="commit-list"><div class="commit-row"><span class="c-date">2026-12-14</span><span class="c-hash">2a42cb9</span><span class="c-msg">style(ui): 对齐 QuotaView V3 错误红 #FF453A 并清理旧浅色注释残留</span></div><div class="commit-row"><span class="c-date">2026-12-14</span><span class="c-hash">8a08593</span><span class="c-msg">V0.2.2：统一升级 QuotaView V3 炭灰玻璃暗色视觉</span></div><div class="commit-row"><span class="c-date">2026-12-08</span><span class="c-hash">f141c5d</span><span class="c-msg">fix(manifest): YAML frontmatter 字符串与作品ID统一双引号转义防 # 截断</span></div><div class="commit-row"><span class="c-date">2026-12-07</span><span class="c-hash">da6ad87</span><span class="c-msg">V0.2.1：拉平质量门与孤儿清洗、账号不符还原备份、泛盘符发现与扫码续登</span></div></div></details><details class="month-group" open><summary><span>2026-11</span><span class="badge b-muted num">17 条</span></summary><div class="commit-list"><div class="commit-row"><span class="c-date">2026-11-20</span><span class="c-hash">484479b</span><span class="c-msg">V0.2.0：新增「刷新数据」、动作名清晰化与结果面板优化</span></div><div class="commit-row"><span class="c-date">2026-11-20</span><span class="c-hash">8eb8168</span><span class="c-msg">V0.1.8 重构建：收紧待加工判定、修复完成态与补加工弹窗（版本号不变）</span></div><div class="commit-row"><span class="c-date">2026-11-18</span><span class="c-hash">70bb180</span><span class="c-msg">V0.1.8 重构建：界面细节修订（版本号不变）</span></div><div class="commit-row"><span class="c-date">2026-11-18</span><span class="c-hash">f6f0812</span><span class="c-msg">V0.1.8：修掉双击多出的 Windows Terminal 黑框</span></div><div class="commit-row"><span class="c-date">2026-11-18</span><span class="c-hash">b4b4336</span><span class="c-msg">V0.1.7：条数门禁收敛、单实例与项目锁</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">46f1b4e</span><span class="c-msg">V0.1.6：F-1~F-12 缺陷闭环</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">baa7645</span><span class="c-msg">V0.1.5：界面拉平为海岛浅色</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">14e100f</span><span class="c-msg">V0.1.4 全项目审计与前端 SKILL 审查</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">bd7981e</span><span class="c-msg">V0.1.3：重构首页与设置页（明确两个动作、分区卡片、实时范围提示）</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">8ffec60</span><span class="c-msg">V0.1.3：重构首页与设置页（明确两个动作、分区卡片、实时范围提示）</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">bf18bd6</span><span class="c-msg">修复初始化自动发现（有界扫描/主线程轮询）；优化开关与设置页布局；V0.1.2</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">2014765</span><span class="c-msg">修复初始化自动发现（有界扫描/主线程轮询）；优化开关与设置页布局；V0.1.2</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">df6c24c</span><span class="c-msg">修复初始化自动发现（有界扫描/主线程轮询）；优化开关与设置页布局；V0.1.2</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">f53c4db</span><span class="c-msg">发布 V0.1.1：升版并修复采用后完成按钮不刷新</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">1e8a75a</span><span class="c-msg">完善界面：回车不再误触发整理，续跑可取消，并按审查意见打磨交互</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">89176cc</span><span class="c-msg">净化公开材料：更换主界面截图、清理自动发现路径、条数下限改为可配置示例 1000，并补强公开面自检与发版流程</span></div><div class="commit-row"><span class="c-date">2026-11-17</span><span class="c-hash">c771188</span><span class="c-msg">抖音收藏整理 V0.1.0：公开源码（采集编排 / 两级分类 / Obsidian 对接 / 入库报告）</span></div></div></details></section>
+
+  <div class="foot">#16-2 抖音收藏整理 · 同源四件套（fde-four-piece-v1）· 依据仓内提交与发布历史实时生成</div>
+</div>
+<script>
+const KEY = "fde_four_piece_theme";
+function applyTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  localStorage.setItem(KEY, t);
+  document.getElementById("themeBtn").textContent = t === "dark" ? "切至亮色极简" : "切至炭灰玻璃";
+}
+document.getElementById("themeBtn").addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(cur === "dark" ? "light" : "dark");
+});
+applyTheme(localStorage.getItem(KEY) || "dark");
+</script>
+</body>
+</html>
