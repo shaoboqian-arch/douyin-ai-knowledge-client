@@ -1,0 +1,185 @@
+@charset "UTF-8";
+/* ==========================================================================
+ * design-tokens.css · 三个监控仪共用设计 Token（唯一一份）
+ * 规范来源：《用量统计面板 · 设计语言拆解》v3.1 · build.5 复核版 → 第 11 节附录 A
+ *           （本文件与该附录中的 CSS 代码块逐字一致）
+ * 公式真源：Duoasa/QuotaView v0.9.9-build.4（3026498），
+ *           已用 v0.9.9-build.5（0652e51）与 main（356f8d4）复核，公式未变。
+ * 适用：余量监控仪、后台监控仪、合并监控仪（Windows WebView2）。
+ * 用法：在各产物样式最前面引入本文件，然后只引用变量与共用类；
+ *       不要在产物里另写一套卡片底色、进度条高度或外壳渐变。
+ * ========================================================================== */
+
+:root {
+  /* —— 液态玻璃外壳（默认 d = 0.45，floor = 0.18） —— */
+  --bg-top: #030303;
+  --glass-floor: rgba(0, 0, 0, 0.18);      /* 底部晕染默认 18%，可调 0–55% */
+  --glass-blur: blur(40px) saturate(150%); /* 第 9 节 .island-shell */
+
+  /* —— 白色透明度阶梯 —— */
+  --fill-card: rgba(255, 255, 255, 0.075); /* 账户卡 / 卡片基底（白阶玻璃卡） */
+  --fill-card-hover: rgba(255, 255, 255, 0.22);
+  --fill-pill: rgba(255, 255, 255, 0.07);  /* 未选中 Tab / 分段 */
+  --fill-pill-hover: rgba(255, 255, 255, 0.16);
+  --fill-pill-active: rgba(255, 255, 255, 0.22); /* 选中 Tab / 分段 */
+  --fill-chrome-btn: rgba(255, 255, 255, 0.04);  /* = 第 9 节 --fill-chrome-btn-dark（深色模式白 4%） */
+  --fill-chrome-btn-dark: rgba(255, 255, 255, 0.04);
+  --fill-chrome-btn-light: rgba(255, 255, 255, 0.22);
+  --fill-track: #525252;                   /* 进度条余量段 white 32% */
+
+  /* —— 文字透明度阶梯 —— */
+  --text-1: #ffffff;
+  --text-metric: rgba(255, 255, 255, 0.95);
+  --text-heading: rgba(255, 255, 255, 0.88);
+  --text-2: rgba(255, 255, 255, 0.60);     /* 标签 / 说明 / 倒计时 */
+  --text-3: rgba(255, 255, 255, 0.46);     /* 弱化脚注 / 月份 */
+
+  /* —— 语义风险色（>=50% / 20-49% / <20% / 未知） —— */
+  --quota-ok: #73f94c;                     /* Windows WebView2 默认：文档允许的压色 */
+  --quota-ok-source: #00ff11;              /* 原项目健康绿，仅备注，不作默认 */
+  --quota-warn: #ffcc00;
+  --quota-crit: #ff453a;
+  --quota-none: rgba(255, 255, 255, 0.34);
+
+  /* —— 图表单色 5 档（空格 + 4 级柱/热力格） —— */
+  --chart-0: rgba(255, 255, 255, 0.09);
+  --chart-1: rgba(255, 255, 255, 0.24);
+  --chart-2: rgba(255, 255, 255, 0.44);
+  --chart-3: rgba(255, 255, 255, 0.68);
+  --chart-4: rgba(255, 255, 255, 0.92);
+
+  /* —— 圆角 —— */
+  --r-window: 18px;        /* Windows 浮窗四角；MD 第 9 节的 26px 是 macOS 岛体底部圆角，见附录 A.2 */
+  --r-island-bottom: 26px; /* macOS 展开岛底部连续圆角（第 9 节 --r-window 原值），仅作对照 */
+  --r-card: 14px;
+  --r-tooltip: 12px;
+  --r-pill: 999px;
+  --r-cell: 2px;
+
+  /* —— 进度条 —— */
+  --bar-h: 6px;
+  --bar-r: 3px;
+  --bar-gap: 1px;
+  --bar-seg-r: 1.5px;
+
+  /* —— 动效 —— */
+  --ease-island: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-content: 220ms; /* 内容切换淡入 0.22–0.24s 的下限 */
+  --duration-shell: 380ms;   /* 壳体尺寸 / 展开 / 切页 0.38s */
+
+  /* —— 微高光（inset，代替全周描边） —— */
+  --hl-chrome-btn: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), inset 0 -0.5px 0 rgba(255, 255, 255, 0.18);
+  --hl-card: inset 0 0.5px 0 rgba(255, 255, 255, 0.12), inset 0 -0.5px 0 rgba(255, 255, 255, 0.05);
+  --hl-card-hover: inset 0 0.75px 0 rgba(255, 255, 255, 0.30), inset 0 -0.75px 0 rgba(255, 255, 255, 0.10);
+
+  /* —— 实体回退（减少透明度 / 经典深色实体） —— */
+  --solid-panel: var(--bg-top);               /* 经典深色实体：以第 9 节 --bg-top 为底 */
+  --hairline-fallback: 0.5px solid rgba(255, 255, 255, 0.12); /* 仅实体回退时的微描边：0.5pt 白 12%（第 2 节） */
+}
+
+/* —— 液态玻璃外壳：完整 24 阶黑色遮罩（默认 d = 0.45，floor = 0.18） —— */
+.lg-shell {
+  border-radius: var(--r-window);
+  border: 0;
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  background: linear-gradient(180deg,
+    rgba(0, 0, 0, 1.000) 0.0%,
+    rgba(0, 0, 0, 1.000) 36.9%,
+    rgba(0, 0, 0, 0.993) 38.9%,
+    rgba(0, 0, 0, 0.974) 41.0%,
+    rgba(0, 0, 0, 0.943) 43.0%,
+    rgba(0, 0, 0, 0.902) 45.0%,
+    rgba(0, 0, 0, 0.854) 47.0%,
+    rgba(0, 0, 0, 0.800) 49.1%,
+    rgba(0, 0, 0, 0.741) 51.1%,
+    rgba(0, 0, 0, 0.680) 53.1%,
+    rgba(0, 0, 0, 0.618) 55.1%,
+    rgba(0, 0, 0, 0.556) 57.2%,
+    rgba(0, 0, 0, 0.497) 59.2%,
+    rgba(0, 0, 0, 0.441) 61.2%,
+    rgba(0, 0, 0, 0.390) 63.2%,
+    rgba(0, 0, 0, 0.343) 65.3%,
+    rgba(0, 0, 0, 0.303) 67.3%,
+    rgba(0, 0, 0, 0.268) 69.3%,
+    rgba(0, 0, 0, 0.240) 71.3%,
+    rgba(0, 0, 0, 0.218) 73.4%,
+    rgba(0, 0, 0, 0.202) 75.4%,
+    rgba(0, 0, 0, 0.191) 77.4%,
+    rgba(0, 0, 0, 0.185) 79.4%,
+    rgba(0, 0, 0, 0.181) 81.5%,
+    rgba(0, 0, 0, 0.180) 83.5%,
+    rgba(0, 0, 0, 0.180) 85.5%,
+    rgba(0, 0, 0, 0.180) 100.0%
+  );
+  transition: width var(--duration-shell) var(--ease-island),
+              height var(--duration-shell) var(--ease-island);
+}
+
+/* —— 白阶玻璃卡 —— */
+.lg-card {
+  border-radius: var(--r-card);
+  border: 0;
+  background: var(--fill-card);
+  box-shadow: var(--hl-card);
+}
+.lg-card:hover {
+  background: var(--fill-card-hover);
+  box-shadow: var(--hl-card-hover);
+}
+
+/* —— 纯平胶囊：Tab / 分段 / 工具按钮 —— */
+.lg-pill {
+  border-radius: var(--r-pill);
+  border: 0;
+  background: var(--fill-pill);
+  color: rgba(255, 255, 255, 0.74); /* 未选中 Tab / 分段文字 white 74%（第 2 节） */
+  transition: background var(--duration-content) var(--ease-island),
+              color var(--duration-content) var(--ease-island);
+}
+.lg-pill:hover { background: var(--fill-pill-hover); color: var(--text-1); }
+.lg-pill.is-active,
+.lg-pill[aria-selected="true"] { background: var(--fill-pill-active); color: var(--text-1); }
+
+.lg-chrome-btn {
+  border-radius: var(--r-pill);
+  border: 0;
+  background: var(--fill-chrome-btn);
+  box-shadow: var(--hl-chrome-btn);
+}
+
+/* —— 6px 分段式进度条 —— */
+.quota-bar {
+  display: flex;
+  gap: var(--bar-gap);
+  height: var(--bar-h);
+  border-radius: var(--bar-r);
+  overflow: hidden;
+}
+.quota-bar > i { border-radius: var(--bar-seg-r); height: 100%; }
+.quota-bar .fill { background: var(--quota-ok); }
+.quota-bar .fill.is-warn { background: var(--quota-warn); }
+.quota-bar .fill.is-crit { background: var(--quota-crit); }
+.quota-bar .fill.is-none { background: var(--quota-none); }
+.quota-bar .rest { background: var(--fill-track); }
+
+/* —— 减少动态效果：关闭过渡与动画 —— */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* —— 减少透明度：实体回退，只允许 0.5px 微描边 —— */
+@media (prefers-reduced-transparency: reduce) {
+  .lg-shell {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--solid-panel);
+    border: var(--hairline-fallback);
+  }
+  .lg-card {
+    background: rgba(255, 255, 255, 0.075); /* 账户卡实体回退 white 7.5%（第 1 节） */
+  }
+}

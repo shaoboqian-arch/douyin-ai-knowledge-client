@@ -97,9 +97,44 @@ def ensure_vendor():
          "--target", VENDOR, "-i", MIRROR, "pyinstaller==6.22.3"])
 
 
+def build_glass_host():
+    host_dir = os.path.join(APP, "host")
+    src = os.path.join(host_dir, "GlassHost.cs")
+    lib = os.path.join(host_dir, "lib")
+    out_dir = os.path.join(host_dir, "bin")
+    exe = os.path.join(out_dir, "GlassHost.exe")
+    if not os.path.isfile(src):
+        raise SystemExit("缺少 host/GlassHost.cs")
+    os.makedirs(out_dir, exist_ok=True)
+    for dll in ("Microsoft.Web.WebView2.Core.dll",
+                "Microsoft.Web.WebView2.WinForms.dll",
+                "WebView2Loader.dll"):
+        shutil.copy2(os.path.join(lib, dll), os.path.join(out_dir, dll))
+    csc = os.path.join(os.environ.get("WINDIR", r"C:\Windows"),
+                       "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe")
+    if not os.path.isfile(csc):
+        raise SystemExit("未找到 csc.exe，无法编译 GlassHost.exe")
+    cmd = [
+        csc, "/nologo", "/target:winexe", "/platform:anycpu", "/utf8output", "/optimize+",
+        f"/out:{exe}",
+        f"/reference:{os.path.join(lib, 'Microsoft.Web.WebView2.Core.dll')}",
+        f"/reference:{os.path.join(lib, 'Microsoft.Web.WebView2.WinForms.dll')}",
+        "/reference:System.Windows.Forms.dll",
+        "/reference:System.Drawing.dll",
+    ]
+    ico = os.path.join(SRC, "app.ico")
+    if os.path.isfile(ico):
+        cmd.append(f"/win32icon:{ico}")
+    cmd.append(src)
+    run(cmd)
+    return out_dir
+
+
 def build_exe():
     import make_icon
     ico = make_icon.ensure()
+    host_bin = build_glass_host()
+    ui_dir = os.path.join(SRC, "ui")
     env = os.environ.copy()
     env["PYTHONPATH"] = os.pathsep.join([VENDOR, SRC] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
     args = [
@@ -113,6 +148,10 @@ def build_exe():
         "--hidden-import", "report_ui",
         "--hidden-import", "kbreport",
         "--hidden-import", "subcat",
+        "--hidden-import", "homepage_monitor",
+        "--hidden-import", "web_ui",
+        *add_data(host_bin, "host"),
+        *add_data(ui_dir, "ui"),
         *add_data(ico, "."),
         "--icon", ico,
         "--distpath", PYI_DIST, "--workpath", PYI_WORK, "--specpath", HERE,

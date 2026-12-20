@@ -6,10 +6,10 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.2.2-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.2.3-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
-![GUI](https://img.shields.io/badge/GUI-Tkinter-19c8b9.svg)
+![GUI](https://img.shields.io/badge/GUI-WebView2%20%2B%20Tkinter-19c8b9.svg)
 
 [下载安装](#下载安装) · [操作说明](#操作说明) · [工程说明](docs/工程说明.md) · [问题反馈](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/issues)
 
@@ -27,6 +27,17 @@
 
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
+
+## V0.2.3 本版变更
+
+升级 **原生 Win11 DWM Acrylic 液态玻璃窗口壳**，并新增 **多目标「主页日更」跟踪与智能分级巡检**：
+
+- **原生 Win11 DWM Acrylic 液态玻璃窗口壳（`GlassHost.exe`）**：WinForms + WebView2 透明宿主直连系统 DWM Acrylic 材质与圆角窗口，对齐炭灰液态玻璃设计体系与等宽数字排版；缺少 WebView2 Runtime 或设置 `USE_TK_UI=1` 时自动无感回退 Tkinter
+- **多目标「主页日更」跟踪（`src/homepage_monitor.py`）**：顶栏新增「收藏整理 / 主页日更」视图切换；支持配置多个创作者主页（粘贴抖音分享口令自动提取链接）、独立启用开关、自定义保存路径及「原路径直接新增」（兼容已有归档目录，新作品自动归类至 `视频作品/` 与 `图文作品/`）
+- **智能分级巡检与秒级预检**：支持 `auto / daily / 3d / weekly / manual` 分级冷却周期与按上次巡检日期增量拉取；巡检前先以单进程隐藏方式快速探活，无新增作品的创作者秒级跳过；提供「巡检到期 (N)」与「全量巡检」
+- **全程无黑窗与配置双保险**：所有派生子进程启用 `CREATE_NO_WINDOW`，巡检不再闪弹终端窗口；每次巡检前双备份 `Volume/settings.json` 并在 `finally` 原子还原与 SHA-256 核验，且与「全仓同步」共用跨进程 `ProjectLock` 互斥锁
+- **启动自动刷新与自动同步**：软件启动默认自动只读刷新收藏数据并巡检到期主页目标（设置页可分别开关）
+- **命令行扩展**：新增 `--cli --homepage-check [--target <id>] [--due-only]`
 
 ## V0.2.2 本版变更
 
@@ -200,6 +211,13 @@ export-<范围>-<时间戳>/
 确认后写入设置。三项就绪后，标题右侧才出现薄荷主色的「⚠️ 全仓同步」；没有整理结果时「导出文件夹」禁用，
 首页常驻「先做一次全仓同步」的提示。
 
+### 📅 主页日更跟踪
+
+- 顶栏「收藏整理 / 主页日更」随时切换视图，支持多创作者主页并发管理（粘贴分享口令自动提取链接）
+- 支持独立启用开关、自定义保存路径与「原路径直接新增」（自动归类新作品至 `视频作品/`、`图文作品/`）
+- 提供 `auto / daily / 3d / weekly / manual` 分级冷却周期、按日期增量拉取与单进程隐藏预检，无新增秒级跳过
+- 派生子进程全程启用 `CREATE_NO_WINDOW` 无黑窗闪烁；每次巡检前双备份 `Volume/settings.json` 并在结束时原子还原与 SHA-256 核验
+
 ### 🔌 可选 MCP
 
 同一套能力可通过 MCP stdio 调用：`dy_status` / `dy_preflight` / `dy_export` / `dy_sync` /
@@ -215,19 +233,20 @@ export-<范围>-<时间戳>/
 
 | 层级 | 技术选型 |
 |:---:|:---|
-| 语言与界面 | Python 3.12 + Tkinter 自绘（QuotaView V3 炭灰玻璃暗色） |
-| 打包 | PyInstaller 单文件 exe |
-| 编排 | 子进程流式读日志 + 事件驱动进度 |
+| 界面外壳 | WinForms + WebView2 透明宿主（`GlassHost.exe`）+ HTML/CSS/JS 前端（Win11 DWM Acrylic 液态玻璃，缺失 Runtime 或 `USE_TK_UI=1` 时自动回退 Tkinter） |
+| 核心引擎 | Python 3.12（收藏整理、主页日更、两级分类、入库报告、CLI、MCP） |
+| 打包 | PyInstaller 单文件 exe + built-in `csc.exe` 编译宿主 |
+| 编排 | 子进程流式读日志 + 事件驱动进度 + `CREATE_NO_WINDOW` 静默执行 |
 | 协议 | 本地 MCP stdio（可选） |
 
 ## 下载安装
 
-当前版本 **V0.2.2**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.2.3**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.2.2.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.2.2-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.2.3.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.2.3-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 
@@ -254,6 +273,7 @@ export-<范围>-<时间戳>/
 抖音收藏整理.exe --cli --export --dest "D:\交付" --from 2026-10-01 --to 2026-11-17
 抖音收藏整理.exe --cli --sync --dest "D:\交付"
 抖音收藏整理.exe --cli --report --batch "D:\交付\export-示例范围-示例批次"
+抖音收藏整理.exe --cli --homepage-check --due-only
 ```
 
 ### MCP 接入
@@ -303,9 +323,10 @@ python tests/run_all.py 轮次名   # 15 步全量复检
 
 ```
 douyin-ai-knowledge-client/
-├── src/       界面、编排、两级分类、交付、入库报告、MCP、安装器
+├── host/      WinForms + WebView2 原生液态玻璃宿主源码与依赖库（GlassHost.cs / lib/）
+├── src/       web_ui.py / ui/ 前端、homepage_monitor.py、编排、两级分类、交付、入库报告、MCP、安装器、Tkinter 兜底
 ├── build/     构建脚本、图标、隔离依赖
-├── tests/     15 步复检（离线夹具 + 真实数据只读回归）
+├── tests/     15 步复检 + 主页日更与 Web UI 专项验证
 ├── docs/      工程说明与界面截图
 └── dist/      构建产物（exe / zip 不进 Git，走 Releases）
 ```

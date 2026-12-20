@@ -13,16 +13,14 @@ import pipeline
 from common import APP_NAME, VERSION, DeferredCall, data_dir
 from ui_kit import (
     ACCENT, BG, BORDER, CARD, CARD_LINE, CYAN, ERR, MUTED, PANEL, SURFACE, TEXT, TRACK, WARN,
-    CapsuleButton, CheckBox, RoundedEntry, Tooltip, apply_icon, apply_theme,
+    CapsuleButton, CheckBox, GlassCard, RoundedEntry, Tooltip, apply_icon, apply_theme,
     center, fonts,
 )
 
 
 def _card(parent, title, title_font, sub_font, subtitle=""):
-    outer = tk.Frame(parent, bg=CARD, highlightbackground=CARD_LINE,
-                     highlightthickness=1)
-    inner = tk.Frame(outer, bg=CARD, padx=20, pady=15)
-    inner.pack(fill="both", expand=True)
+    outer = GlassCard(parent, parent_bg=BG, fill=CARD, radius=14, padx=20, pady=15)
+    inner = outer.body
     head = tk.Frame(inner, bg=CARD)
     head.pack(fill="x", pady=(0, 12))
     tk.Label(head, text=title, font=title_font,

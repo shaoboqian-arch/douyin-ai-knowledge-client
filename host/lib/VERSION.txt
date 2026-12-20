@@ -1,0 +1,2 @@
+Microsoft.Web.WebView2 1.0.3124.44
+Target: .NET Framework 4.6.2+ / win-x64

@@ -56,7 +56,7 @@ def find_window():
             user32.GetClassNameW(hwnd, cls, 64)
             # 必须是我们自己的 Tk 窗口：WorkBuddy 侧栏标题里也可能出现应用名
             # 精确匹配标题里的版本：本机可能还开着旧版本的窗口
-            if cls.value == "TkTopLevel" and buf.value.strip() == f"{APP_NAME}  {VERSION}":
+            if (cls.value == "TkTopLevel" or cls.value.startswith("WindowsForms10.Window")) and buf.value.strip() == f"{APP_NAME}  {VERSION}":
                 found.append((hwnd, buf.value))
                 return False
         return True
@@ -113,7 +113,7 @@ def main():
                   str([m.get("name") for m in (st.get("modules") or [])]))
         else:
             check("模块自检通过", st.get("ok") is True, str(st)[:300])
-            check("15 个模块全部可导入", len(st.get("modules") or []) == 15,
+            check("核心与新增模块全部可导入", len(st.get("modules") or []) >= 15 and {"homepage_monitor", "web_ui"} <= {m.get("name") for m in (st.get("modules") or [])},
                   str([m.get("name") for m in st.get("modules") or []]))
             check("无导入失败", not failed)
 

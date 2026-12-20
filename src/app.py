@@ -146,6 +146,9 @@ def cli(argv):
     ap.add_argument("--sync", action="store_true", help="完整整理（每条收藏约 1 秒）")
     ap.add_argument("--retry", action="store_true")
     ap.add_argument("--report", action="store_true", help="输出批次的入库报告（JSON）")
+    ap.add_argument("--homepage-check", action="store_true", help="运行主页日更巡检（JSON）")
+    ap.add_argument("--target", default="", help="主页日更指定单个目标 ID")
+    ap.add_argument("--due-only", action="store_true", help="仅巡检已到期的目标")
     ap.add_argument("--batch", default="")
     ap.add_argument("--dest", default="")
     ap.add_argument("--from", dest="frm", default="")
@@ -183,8 +186,13 @@ def cli(argv):
             rep = engine.read_state(a.batch).get("report") or {}
         out(rep or {"ok": False, "error": "批次里没有入库报告"})
         return 0 if rep else 1
+    if a.homepage_check:
+        import homepage_monitor
+        r = engine.safe_call(homepage_monitor.run_all, None, a.target or None, None, None, a.due_only)
+        out(r)
+        return 0 if r.get("ok") else 1
     out({"ok": False,
-         "error": "需要 --status / --preflight / --export / --sync / --retry / --report"})
+         "error": "需要 --status / --preflight / --export / --sync / --retry / --report / --homepage-check"})
     return 2
 
 
@@ -199,8 +207,9 @@ def main():
         import importlib
         mods, failed = [], []
         for name in ("common", "config", "detect", "pipeline", "subcat", "manifest",
-                     "kbreport", "engine", "gui", "settings", "setup_env",
-                     "report_ui", "mcp_server", "mcp_config", "installer"):
+                     "kbreport", "engine", "homepage_monitor", "gui", "web_ui",
+                     "settings", "setup_env", "report_ui", "mcp_server",
+                     "mcp_config", "installer"):
             try:
                 mod = importlib.import_module(name)
                 mods.append({"name": name,

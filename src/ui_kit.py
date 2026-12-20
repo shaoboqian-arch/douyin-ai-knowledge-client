@@ -5,12 +5,15 @@
 保留对外兼容别名与 WCAG AA 对比度（见 tests/verify_ui.py 的对比度断言）。
 """
 import calendar
+from collections import OrderedDict
 import ctypes
 import datetime as dt
 import math
 import os
+import struct
 import sys
 import time
+import zlib
 
 try:
     import tkinter as tk
@@ -23,30 +26,30 @@ except ImportError:  # 无桌面环境时仍可跑配色对比度等纯计算测
 
 from common import pointer_inside
 
-# QuotaView V3 炭灰液态玻璃暗色配色（WCAG AA 全过）
-BG = "#050507"
+# QuotaView V3 炭灰液态玻璃暗色配色（纯中性炭灰阶梯，WCAG AA/AAA 全过）
+BG = "#050505"
 TEXT = "#FFFFFF"
-MUTED = "#9E9EA8"
-MINT = "#FFFFFF"
-MINT_HI = "#E4E4EA"
-MINT_PRESS = "#CACAD4"
-MINT_BG = "#162A14"
+MUTED = "#A6A6A6"
+MINT = "#343434"
+MINT_HI = "#444444"
+MINT_PRESS = "#2A2A2A"
+MINT_BG = "#142612"
 # 非文本元素（进度条填充、日历箭头 hover、完成态文字）使用 QuotaView 健康绿
 MINT_DEEP = "#73F94C"
-# 主按钮文字：纯黑炭底在纯白主胶囊上 20.0:1
-ON_MINT = "#050507"
-SAND = "#202028"
-BORDER = "#30303B"
+# 主按钮文字：纯白在磨砂炭灰主胶囊上 12.45:1（WCAG AAA）
+ON_MINT = "#FFFFFF"
+SAND = "#202020"
+BORDER = "#2B2B2B"
 ERR = "#FF453A"
-ERR_BG = "#2A1214"
-ERR_BORDER = "#5A2428"
-WHITE = "#1A1A20"
-PAPER = "#17171C"
+ERR_BG = "#281414"
+ERR_BORDER = "#522322"
+WHITE = "#1A1A1A"
+PAPER = "#161616"
 GREEN = "#73F94C"
 WARN = "#FFCC00"
-TRACK = "#2E2E38"
+TRACK = "#2E2E2E"
 BAR_TRACK = "#525252"
-ROW_ALT = "#18181E"
+ROW_ALT = "#181818"
 TOOLTIP_BG = "#2B2B2B"
 TOOLTIP_BORDER = "#3B3B3B"
 
@@ -56,14 +59,14 @@ ACCENT_HI = MINT_HI
 ON_ACCENT = ON_MINT
 CYAN = GREEN
 DONE_BG = MINT_BG
-PANEL = "#131316"
-SURFACE = "#1C1C22"
-CARD = "#131316"
-CARD_LINE = "#24242C"
+PANEL = "#141414"
+SURFACE = "#1C1C1C"
+CARD = "#141414"
+CARD_LINE = "#242424"
 
-# 字体族唯一真源：fonts() 探测到系统可用的 CJK 字体后写入；所有控件的默认字体都读它，
-# 避免「一部分走 fonts()、一部分写死字体名」造成同一窗口里两套字族。
+# 字体族唯一真源：fonts() 探测到系统可用的 CJK 与无衬线数字字体后写入。
 FONT_FAMILY = "Microsoft YaHei UI"
+NUM_FONT_FAMILY = "Segoe UI Semibold"
 
 
 def enable_dpi():
@@ -90,14 +93,17 @@ def center(root, width, height):
 
 
 def fonts(root):
-    global FONT_FAMILY
+    global FONT_FAMILY, NUM_FONT_FAMILY
     try:
         fams = set(tkfont.families(root))
     except Exception:
         fams = set()
     fam = next((n for n in ("Microsoft YaHei UI", "Microsoft YaHei", "微软雅黑", "Segoe UI")
                 if n in fams), "TkDefaultFont")
+    nfam = next((n for n in ("Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI", fam)
+                 if n in fams), fam)
     FONT_FAMILY = fam
+    NUM_FONT_FAMILY = nfam
     return (fam, 10), (fam, 9), fam
 
 
@@ -118,12 +124,12 @@ def apply_icon(root):
 
 
 def num_font(size=10, bold=True):
-    """等宽数字字体（对齐 QuotaView tabular-nums 排版）。"""
-    return ("Consolas", int(size), "bold") if bold else ("Consolas", int(size))
+    """干净现代的无衬线数字字体（告别 Consolas 斜杠零）。"""
+    return (NUM_FONT_FAMILY, int(size), "bold") if bold else (NUM_FONT_FAMILY, int(size))
 
 
 def apply_dark_titlebar(win):
-    """Windows 10/11 沉浸式暗色标题栏与外框颜色（#050507 / #24242C）。"""
+    """Windows 10/11 沉浸式暗色标题栏、原生圆角与外框颜色（#050505 / #242424）。"""
     if os.name != "nt":
         return
     try:
@@ -139,9 +145,11 @@ def apply_dark_titlebar(win):
         val = ctypes.c_int(1)
         for attr in (20, 19):
             dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(val), ctypes.sizeof(val))
-        cap = ctypes.c_int(0x00070505)  # BGR of #050507
+        corner = ctypes.c_int(2)  # DWMWCP_ROUND
+        dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(corner), ctypes.sizeof(corner))
+        cap = ctypes.c_int(0x00050505)  # BGR of #050505
         dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cap), ctypes.sizeof(cap))
-        brd = ctypes.c_int(0x002C2424)  # BGR of #24242C
+        brd = ctypes.c_int(0x00242424)  # BGR of #242424
         dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(brd), ctypes.sizeof(brd))
     except Exception:
         pass
@@ -177,21 +185,22 @@ def apply_theme(root):
                         foreground=TEXT, bordercolor=BORDER, arrowcolor=MUTED,
                         selectbackground=MINT_BG, selectforeground=TEXT)
         style.configure("Treeview", background=CARD, fieldbackground=CARD,
-                        foreground=TEXT, bordercolor=CARD_LINE, lightcolor=CARD_LINE,
-                        darkcolor=CARD_LINE, borderwidth=1, relief="solid", rowheight=30)
-        style.map("Treeview", background=[("selected", MINT_BG)],
+                        foreground=TEXT, bordercolor=CARD, lightcolor=CARD,
+                        darkcolor=CARD, borderwidth=0, relief="flat", rowheight=32)
+        style.map("Treeview", background=[("selected", SURFACE)],
                   foreground=[("selected", TEXT)])
-        style.configure("Treeview.Heading", background=SURFACE, foreground=MUTED,
-                        bordercolor=CARD_LINE, lightcolor=SURFACE, darkcolor=SURFACE,
-                        relief="flat", padding=(10, 6), font=(FONT_FAMILY, 9, "bold"))
+        style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        style.configure("Treeview.Heading", background="#1B1B1B", foreground=MUTED,
+                        bordercolor="#1B1B1B", lightcolor="#1B1B1B", darkcolor="#1B1B1B",
+                        relief="flat", padding=(12, 7), font=(FONT_FAMILY, 9, "bold"))
         style.map("Treeview.Heading",
                   background=[("active", TRACK)],
                   foreground=[("active", TEXT)])
         for name in ("TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"):
-            style.configure(name, background="#3A3A44", troughcolor=BG, bordercolor=BG,
-                            lightcolor="#3A3A44", darkcolor="#3A3A44",
+            style.configure(name, background="#3A3A3A", troughcolor=CARD, bordercolor=CARD,
+                            lightcolor="#3A3A3A", darkcolor="#3A3A3A",
                             arrowcolor=MUTED, relief="flat", width=8, gripcount=0)
-            style.map(name, background=[("active", "#525260")],
+            style.map(name, background=[("active", "#5A5A5A")],
                       arrowcolor=[("active", TEXT)])
         style.configure("TProgressbar", troughcolor=BAR_TRACK, background=MINT_DEEP)
     except tk.TclError:
@@ -199,8 +208,15 @@ def apply_theme(root):
 
 
 def _hex_rgb(color):
-    c = color.lstrip("#")
-    return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+    s = str(color or "").strip()
+    c = s.lstrip("#")
+    if len(c) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in c):
+        return tuple(int(c[i:i + 2], 16) for i in (0, 2, 4))
+    if len(c) == 3 and all(ch in "0123456789abcdefABCDEF" for ch in c):
+        return tuple(int(ch * 2, 16) for ch in c)
+    # 兼容 Tk 系统颜色名（如 SystemButtonFace），回退至暗色画布底
+    fb = BG.lstrip("#")
+    return tuple(int(fb[i:i + 2], 16) for i in (0, 2, 4))
 
 
 def _lerp_color(a, b, t):
@@ -286,6 +302,380 @@ else:
                 pts.append(cx + r * math.cos(ang))
                 pts.append(cy + r * math.sin(ang))
         return canvas.create_polygon(pts, smooth=False, **kw)
+
+
+    _GLASS_CACHE = OrderedDict()
+    _GLASS_CACHE_MAX = 256
+
+
+    def _png_chunk(chunk_type, data):
+        return (
+            struct.pack(">I", len(data))
+            + chunk_type
+            + data
+            + struct.pack(">I", zlib.crc32(chunk_type + data) & 0xFFFFFFFF)
+        )
+
+
+    def _make_png_rgb(w, h, raw_rows):
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(raw_rows, 1))
+            + _png_chunk(b"IEND", b"")
+        )
+
+
+    def _make_png_rgba(w, h, raw_rows):
+        ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(raw_rows, 1))
+            + _png_chunk(b"IEND", b"")
+        )
+
+
+    def _glass_cache_put(key, photo):
+        _GLASS_CACHE[key] = photo
+        _GLASS_CACHE.move_to_end(key)
+        while len(_GLASS_CACHE) > _GLASS_CACHE_MAX:
+            _GLASS_CACHE.popitem(last=False)
+        return photo
+
+
+    def _render_glass_photo(
+        widget, w, h, radius, bg_hex, fill_hex,
+        top_rim_a=0.16, bot_rim_a=0.06, side_rim_a=0.02,
+        rim_hex="#FFFFFF", stroke_hex=None, stroke_w=0.0,
+    ):
+        """零依赖 9 宫格 SDF 抗锯齿液态玻璃圆角渲染（顶/底折射高光 + 极快行镜像缓存）。"""
+        w = max(2, int(w))
+        h = max(2, int(h))
+        r = max(0.0, min(float(radius), w * 0.5, h * 0.5))
+        key = (
+            "glass", id(widget.winfo_toplevel().tk), w, h, round(r, 1),
+            bg_hex, fill_hex, round(top_rim_a, 3), round(bot_rim_a, 3),
+            round(side_rim_a, 3), rim_hex, stroke_hex, round(stroke_w, 2),
+        )
+        cached = _GLASS_CACHE.get(key)
+        if cached is not None:
+            _GLASS_CACHE.move_to_end(key)
+            return cached
+
+        br, bg, bb = _hex_rgb(bg_hex)
+        fr, fg, fb = _hex_rgb(fill_hex)
+        rr, rg, rb = _hex_rgb(rim_hex)
+        sr, sg, sb = _hex_rgb(stroke_hex) if (stroke_hex and stroke_w > 0) else (0, 0, 0)
+        use_stroke = bool(stroke_hex and stroke_w > 0)
+
+        hw = w * 0.5
+        hh = h * 0.5
+        cw = min(int(math.ceil(r)) + 3, w // 2)
+        ch = min(int(math.ceil(r)) + 3, h // 2)
+        mid_w = w - 2 * cw
+        has_odd_mid = (mid_w > 0)
+
+        def eval_row(py):
+            dy_c = (py + 0.5) - hh
+            qy = abs(dy_c) - (hh - r)
+            my = qy if qy > 0.0 else 0.0
+            is_top = dy_c <= 0.0
+            left_px = bytearray(cw * 3)
+            right_px = bytearray(cw * 3)
+            for px in range(cw):
+                qx = abs((px + 0.5) - hw) - (hw - r)
+                mx = qx if qx > 0.0 else 0.0
+                sd = math.hypot(mx, my) + min(max(qx, qy), 0.0) - r
+                cov = 0.5 - sd
+                if cov <= 0.0:
+                    pr, pg, pb = br, bg, bb
+                else:
+                    if cov > 1.0:
+                        cov = 1.0
+                    cr, cg, cb = float(fr), float(fg), float(fb)
+                    if use_stroke:
+                        sc = min(0.5 - sd, sd + stroke_w + 0.5)
+                        if sc > 0.0:
+                            if sc > 1.0:
+                                sc = 1.0
+                            cr += (sr - cr) * sc
+                            cg += (sg - cg) * sc
+                            cb += (sb - cb) * sc
+                    else:
+                        if sd > -1.35:
+                            edge = 1.0 + sd / 1.35
+                            if edge > 0.0:
+                                if edge > 1.0:
+                                    edge = 1.0
+                                y_norm = abs(dy_c) / hh
+                                vy = y_norm * y_norm
+                                target_a = top_rim_a if is_top else bot_rim_a
+                                rim_a = edge * (side_rim_a + (target_a - side_rim_a) * vy)
+                                cr += (rr - cr) * rim_a
+                                cg += (rg - cg) * rim_a
+                                cb += (rb - cb) * rim_a
+                    pr = int(br + (cr - br) * cov + 0.5)
+                    pg = int(bg + (cg - bg) * cov + 0.5)
+                    pb = int(bb + (cb - bb) * cov + 0.5)
+                li = px * 3
+                left_px[li] = pr
+                left_px[li + 1] = pg
+                left_px[li + 2] = pb
+                ri = (cw - 1 - px) * 3
+                right_px[ri] = pr
+                right_px[ri + 1] = pg
+                right_px[ri + 2] = pb
+
+            if has_odd_mid:
+                qx = -(hw - r)
+                sd = min(max(qx, qy), 0.0) - r
+                cov = 0.5 - sd
+                if cov <= 0.0:
+                    m_px = bytes((br, bg, bb))
+                else:
+                    if cov > 1.0:
+                        cov = 1.0
+                    cr, cg, cb = float(fr), float(fg), float(fb)
+                    if use_stroke:
+                        sc = min(0.5 - sd, sd + stroke_w + 0.5)
+                        if sc > 0.0:
+                            if sc > 1.0:
+                                sc = 1.0
+                            cr += (sr - cr) * sc
+                            cg += (sg - cg) * sc
+                            cb += (sb - cb) * sc
+                    else:
+                        if sd > -1.35:
+                            edge = 1.0 + sd / 1.35
+                            if edge > 0.0:
+                                if edge > 1.0:
+                                    edge = 1.0
+                                y_norm = abs(dy_c) / hh
+                                vy = y_norm * y_norm
+                                target_a = top_rim_a if is_top else bot_rim_a
+                                rim_a = edge * (side_rim_a + (target_a - side_rim_a) * vy)
+                                cr += (rr - cr) * rim_a
+                                cg += (rg - cg) * rim_a
+                                cb += (rb - cb) * rim_a
+                    m_px = bytes((
+                        int(br + (cr - br) * cov + 0.5),
+                        int(bg + (cg - bg) * cov + 0.5),
+                        int(bb + (cb - bb) * cov + 0.5),
+                    ))
+                return b"\x00" + bytes(left_px) + (m_px * mid_w) + bytes(right_px)
+            return b"\x00" + bytes(left_px) + bytes(right_px)
+
+        rows = []
+        for py in range(ch):
+            rows.append(eval_row(py))
+        mid_h = h - 2 * ch
+        if mid_h > 0:
+            mid_row = eval_row(ch)
+            rows.extend([mid_row] * mid_h)
+        for py in range(h - ch, h):
+            rows.append(eval_row(py))
+
+        png_data = _make_png_rgb(w, h, b"".join(rows))
+        photo = tk.PhotoImage(master=widget, data=png_data)
+        return _glass_cache_put(key, photo)
+
+
+    def _render_ring_photo(widget, w, h, radius, ring_hex, ring_w=1.5):
+        """透明底抗锯齿聚焦描边环（供 CapsuleButton 等焦点态叠加）。"""
+        w = max(2, int(w))
+        h = max(2, int(h))
+        r = max(0.0, min(float(radius), w * 0.5, h * 0.5))
+        key = ("ring", id(widget.winfo_toplevel().tk), w, h, round(r, 1), ring_hex, round(ring_w, 2))
+        cached = _GLASS_CACHE.get(key)
+        if cached is not None:
+            _GLASS_CACHE.move_to_end(key)
+            return cached
+
+        rr, rg, rb = _hex_rgb(ring_hex)
+        hw, hh = w * 0.5, h * 0.5
+        cw = min(int(math.ceil(r)) + 3, w // 2)
+        ch = min(int(math.ceil(r)) + 3, h // 2)
+        mid_w = w - 2 * cw
+
+        def eval_row(py):
+            qy = abs((py + 0.5) - hh) - (hh - r)
+            my = qy if qy > 0.0 else 0.0
+            left_px = bytearray(cw * 4)
+            right_px = bytearray(cw * 4)
+            for px in range(cw):
+                qx = abs((px + 0.5) - hw) - (hw - r)
+                mx = qx if qx > 0.0 else 0.0
+                sd = math.hypot(mx, my) + min(max(qx, qy), 0.0) - r
+                a = min(0.5 - sd, sd + ring_w + 0.5)
+                alpha = 0 if a <= 0.0 else 255 if a >= 1.0 else int(a * 255 + 0.5)
+                li = px * 4
+                left_px[li] = rr
+                left_px[li + 1] = rg
+                left_px[li + 2] = rb
+                left_px[li + 3] = alpha
+                ri = (cw - 1 - px) * 4
+                right_px[ri] = rr
+                right_px[ri + 1] = rg
+                right_px[ri + 2] = rb
+                right_px[ri + 3] = alpha
+            if mid_w > 0:
+                qx = -(hw - r)
+                sd = min(max(qx, qy), 0.0) - r
+                a = min(0.5 - sd, sd + ring_w + 0.5)
+                alpha = 0 if a <= 0.0 else 255 if a >= 1.0 else int(a * 255 + 0.5)
+                m_px = bytes((rr, rg, rb, alpha))
+                return b"\x00" + bytes(left_px) + (m_px * mid_w) + bytes(right_px)
+            return b"\x00" + bytes(left_px) + bytes(right_px)
+
+        rows = [eval_row(py) for py in range(ch)]
+        mid_h = h - 2 * ch
+        if mid_h > 0:
+            rows.extend([eval_row(ch)] * mid_h)
+        for py in range(h - ch, h):
+            rows.append(eval_row(py))
+
+        photo = tk.PhotoImage(master=widget, data=_make_png_rgba(w, h, b"".join(rows)))
+        return _glass_cache_put(key, photo)
+
+
+    class GlassCard(tk.Frame):
+        """QuotaView V3 液态炭灰玻璃圆角卡片（抗锯齿圆角 + 顶底折射高光）。"""
+
+        def __init__(self, master, parent_bg=BG, fill=CARD, radius=14,
+                     padx=20, pady=15, top_rim=0.16, bot_rim=0.06, side_rim=0.02,
+                     rim_hex="#FFFFFF", **kw):
+            super().__init__(master, bg=parent_bg, highlightthickness=0, bd=0, **kw)
+            self._parent_bg = parent_bg
+            self._fill = fill
+            self._radius = radius
+            self._top_rim = top_rim
+            self._bot_rim = bot_rim
+            self._side_rim = side_rim
+            self._rim_hex = rim_hex
+            self._bg_img = None
+            self._canvas = tk.Canvas(self, bg=parent_bg, highlightthickness=0, bd=0)
+            self._canvas.place(x=0, y=0, relwidth=1, relheight=1)
+            self.body = tk.Frame(self, bg=fill, highlightthickness=0, bd=0)
+            self.body.pack(fill="both", expand=True, padx=padx, pady=pady)
+            self._canvas.bind("<Configure>", self._draw)
+            self.bind("<Configure>", self._draw)
+
+        def set_style(self, fill=None, rim_hex=None, top_rim=None, bot_rim=None):
+            if fill is not None:
+                self._fill = fill
+                self.body.configure(bg=fill)
+            if rim_hex is not None:
+                self._rim_hex = rim_hex
+            if top_rim is not None:
+                self._top_rim = top_rim
+            if bot_rim is not None:
+                self._bot_rim = bot_rim
+            self._draw()
+
+        def _draw(self, _event=None):
+            w = int(self.winfo_width())
+            h = int(self.winfo_height())
+            if w < 8 or h < 8:
+                return
+            self._canvas.delete("all")
+            self._bg_img = _render_glass_photo(
+                self._canvas, w, h, self._radius,
+                bg_hex=self._parent_bg, fill_hex=self._fill,
+                top_rim_a=self._top_rim, bot_rim_a=self._bot_rim,
+                side_rim_a=self._side_rim, rim_hex=self._rim_hex,
+            )
+            self._canvas.create_image(0, 0, anchor="nw", image=self._bg_img)
+
+
+    class GlassScrollbar(tk.Canvas):
+        """无箭头极细胶囊滚动条（对齐 QuotaView V3 / macOS 风格）。"""
+
+        def __init__(self, master, orient="vertical", command=None, bg=CARD, width=10, **kw):
+            super().__init__(master, width=width, highlightthickness=0, bd=0, bg=bg, **kw)
+            self._orient = orient
+            self._command = command
+            self._bg = bg
+            self._lo = 0.0
+            self._hi = 1.0
+            self._hover = False
+            self._dragging = False
+            self._drag_offset = 0.0
+            self._thumb_img = None
+            self._thumb_box = (0, 0, 0, 0)
+            self.bind("<Configure>", self._draw)
+            self.bind("<Enter>", lambda _e: self._set_hover(True))
+            self.bind("<Leave>", lambda _e: self._set_hover(False))
+            self.bind("<Button-1>", self._on_press)
+            self.bind("<B1-Motion>", self._on_drag)
+            self.bind("<ButtonRelease-1>", self._on_release)
+
+        def set(self, lo, hi):
+            try:
+                self._lo = max(0.0, min(1.0, float(lo)))
+                self._hi = max(self._lo, min(1.0, float(hi)))
+            except (TypeError, ValueError):
+                return
+            self._draw()
+
+        def _set_hover(self, hovering):
+            self._hover = hovering
+            self._draw()
+
+        def _on_press(self, event):
+            if not self._command or (self._hi - self._lo) >= 0.999:
+                return
+            _, y1, _, y2 = self._thumb_box
+            if y1 <= event.y <= y2:
+                self._dragging = True
+                self._drag_offset = event.y - y1
+            else:
+                h = max(1, int(self.winfo_height()))
+                span = self._hi - self._lo
+                target = max(0.0, min(1.0 - span, event.y / h - span * 0.5))
+                self._command("moveto", str(target))
+
+        def _on_drag(self, event):
+            if not self._dragging or not self._command:
+                return
+            h = max(1, int(self.winfo_height()) - 4)
+            span = self._hi - self._lo
+            if span >= 0.999:
+                return
+            thumb_h = max(28.0, h * span)
+            travel = max(1.0, h - thumb_h)
+            pos = max(0.0, min(1.0, (event.y - 2 - self._drag_offset) / travel))
+            self._command("moveto", str(pos * (1.0 - span)))
+
+        def _on_release(self, _event):
+            self._dragging = False
+            self._draw()
+
+        def _draw(self, _event=None):
+            self.delete("all")
+            w = int(self.winfo_width() or 10)
+            h = int(self.winfo_height() or 40)
+            if w < 4 or h < 12 or (self._hi - self._lo) >= 0.999:
+                self._thumb_box = (0, 0, 0, 0)
+                return
+            inner_h = h - 4
+            thumb_h = max(28, int(round(inner_h * (self._hi - self._lo))))
+            travel = max(0, inner_h - thumb_h)
+            span = self._hi - self._lo
+            frac = 0.0 if span >= 1.0 else self._lo / (1.0 - span)
+            y1 = 2 + int(round(travel * max(0.0, min(1.0, frac))))
+            tw = 6 if (self._hover or self._dragging) else 4
+            x1 = (w - tw) // 2
+            color = "#5C5C5C" if (self._hover or self._dragging) else "#383838"
+            self._thumb_img = _render_glass_photo(
+                self, tw, thumb_h, tw / 2.0,
+                bg_hex=self._bg, fill_hex=color,
+                top_rim_a=0.14 if self._hover else 0.06,
+                bot_rim_a=0.06, side_rim_a=0.02,
+            )
+            self.create_image(x1, y1, anchor="nw", image=self._thumb_img)
+            self._thumb_box = (x1, y1, x1 + tw, y1 + thumb_h)
 
 
     class Tooltip:
@@ -467,25 +857,33 @@ else:
             lift = 0.0 if disabled else self._lift
             press = 0.0 if disabled else self._press
             if disabled:
-                fill, fg, border, bw = SAND, MUTED, BORDER, 1
+                fill = "#181818"
+                fg = "#707070"
+                top_rim, bot_rim, side_rim = 0.06, 0.03, 0.01
             elif self._primary:
                 fill = _lerp_color(MINT, MINT_HI, lift)
                 if press:
                     fill = _lerp_color(fill, MINT_PRESS, press)
-                fg, border, bw = ON_MINT, fill, 1
+                fg = ON_MINT
+                top_rim = 0.34 + 0.06 * lift
+                bot_rim = 0.16
+                side_rim = 0.05
             elif self._subtle:
-                fill = _lerp_color(CARD, SURFACE, lift)
+                fill = _lerp_color(self._bg, SURFACE, lift)
                 if press:
                     fill = _lerp_color(fill, TRACK, press)
                 fg = _lerp_color(MUTED, TEXT, lift)
-                border, bw = "", 0
+                top_rim = 0.14 * lift
+                bot_rim = 0.06 * lift
+                side_rim = 0.02 * lift
             else:
-                fill = _lerp_color("#1E1E26", "#2A2A35", lift)
+                fill = _lerp_color("#1C1C1C", "#2B2B2B", lift)
                 if press:
-                    fill = _lerp_color(fill, "#363644", press)
-                fg = TEXT
-                border = _lerp_color("#2E2E3A", "#464656", lift)
-                bw = 1
+                    fill = _lerp_color(fill, "#222222", press)
+                fg = _lerp_color("#E4E4E4", TEXT, lift)
+                top_rim = 0.20 + 0.08 * lift
+                bot_rim = 0.09
+                side_rim = 0.03
 
             # 与 RoundedEntry(y=2..h-2) 严格等高对齐，悬停轻抬 1px。
             pad_top, pad_bot = 2.0, 2.0
@@ -497,17 +895,20 @@ else:
                 bw_s, bh_s = (x2 - x1) * scale, (y2 - y1) * scale
                 x1, x2 = cx - bw_s / 2.0, cx + bw_s / 2.0
                 y1, y2 = cy - bh_s / 2.0, cy + bh_s / 2.0
-            r = max(2.0, (y2 - y1) / 2.0)
-            if border:
-                _round_rect(self, x1, y1, x2, y2, r, fill=fill, outline=border, width=bw)
-            else:
-                _round_rect(self, x1, y1, x2, y2, r, fill=fill, outline="")
+            bw_px = max(2, int(round(x2 - x1)))
+            bh_px = max(2, int(round(y2 - y1)))
+            r = max(2.0, bh_px / 2.0)
+            self._img = _render_glass_photo(
+                self, bw_px, bh_px, r,
+                bg_hex=self._bg, fill_hex=fill,
+                top_rim_a=top_rim, bot_rim_a=bot_rim, side_rim_a=side_rim,
+            )
+            self.create_image(int(round(x1)), int(round(y1)), anchor="nw", image=self._img)
             self.create_text((x1 + x2) / 2.0, (y1 + y2) / 2.0, text=self._text,
                              fill=fg, font=self._font)
             if self._focus and not disabled and press < 0.2:
-                ring = ON_MINT if self._primary else MINT
-                _round_rect(self, x1 + 2, y1 + 2, x2 - 2, y2 - 2, max(1.0, r - 2),
-                            fill="", outline=ring, width=1.5)
+                self._ring_img = _render_ring_photo(self, bw_px, bh_px, r, MINT_DEEP, 1.5)
+                self.create_image(int(round(x1)), int(round(y1)), anchor="nw", image=self._ring_img)
 
         def _on_enter(self, _e=None):
             if self._state == "disabled":
@@ -719,12 +1120,24 @@ else:
             if w < 4 or h < 4:
                 return
             if self._focus:
-                outline, width = MINT, 2
+                self._bg_img = _render_glass_photo(
+                    c, w - 2, h - 4, 10.0,
+                    bg_hex=self._panel_bg, fill_hex=WHITE,
+                    stroke_hex=MINT_DEEP, stroke_w=1.5,
+                )
             elif self._hover:
-                outline, width = "#4A4A58", 1
+                self._bg_img = _render_glass_photo(
+                    c, w - 2, h - 4, 10.0,
+                    bg_hex=self._panel_bg, fill_hex="#1F1F1F",
+                    top_rim_a=0.22, bot_rim_a=0.10, side_rim_a=0.06,
+                )
             else:
-                outline, width = BORDER, 1
-            _round_rect(c, 1, 2, w - 1, h - 2, 10.0, fill=WHITE, outline=outline, width=width)
+                self._bg_img = _render_glass_photo(
+                    c, w - 2, h - 4, 10.0,
+                    bg_hex=self._panel_bg, fill_hex=WHITE,
+                    top_rim_a=0.12, bot_rim_a=0.08, side_rim_a=0.04,
+                )
+            c.create_image(1, 2, anchor="nw", image=self._bg_img)
 
         def get(self):
             return self.entry.get()
@@ -955,15 +1368,27 @@ else:
             if h <= 1:
                 h = int(self._box_h)
             if self._mode == "now":
-                fill, fg, outline = MINT, ON_MINT, ""
+                fill, fg, rim_hex = MINT, ON_MINT, "#FFFFFF"
+                top_rim, bot_rim, side_rim = 0.32, 0.14, 0.05
             elif self._mode == "done":
-                fill, fg, outline = MINT_BG, MINT_DEEP, "#264C22"
+                fill, fg, rim_hex = MINT_BG, MINT_DEEP, MINT_DEEP
+                top_rim, bot_rim, side_rim = 0.28, 0.12, 0.05
             elif self._mode == "failed":
-                fill, fg, outline = ERR_BG, ERR, ERR_BORDER
+                fill, fg, rim_hex = ERR_BG, ERR, ERR
+                top_rim, bot_rim, side_rim = 0.28, 0.12, 0.05
             else:
-                fill, fg, outline = SAND, MUTED, BORDER
-            _round_rect(self, 1, 1, w - 1, h - 1, max(2.0, (h - 2) / 2.0),
-                        fill=fill, outline=outline)
+                fill, fg, rim_hex = "#1B1B1B", MUTED, "#FFFFFF"
+                top_rim, bot_rim, side_rim = 0.10, 0.04, 0.02
+            bg_hex = self.cget("bg") or CARD
+            bw_px = max(2, w - 2)
+            bh_px = max(2, h - 2)
+            self._img = _render_glass_photo(
+                self, bw_px, bh_px, max(2.0, bh_px / 2.0),
+                bg_hex=bg_hex, fill_hex=fill,
+                top_rim_a=top_rim, bot_rim_a=bot_rim, side_rim_a=side_rim,
+                rim_hex=rim_hex,
+            )
+            self.create_image(1, 1, anchor="nw", image=self._img)
             self.create_text(w / 2, h / 2, text=self._text, fill=fg, font=self._font)
 
 
@@ -1030,24 +1455,50 @@ else:
             w = int(self.winfo_width() or 100)
             h = int(self.winfo_height() or (self._h + 4))
             y1, y2 = 2, h - 2
-            rad = max(2.0, (y2 - y1) / 2.0)
+            bh = max(4, y2 - y1)
+            rad = min(2.5, bh / 2.0)
+            bg_hex = self.cget("bg") or BG
             if self._mode == "indeterminate":
-                _round_rect(self, 0, y1, w, y2, rad, fill=BAR_TRACK, outline="")
+                self._bg_img = _render_glass_photo(
+                    self, w, bh, rad, bg_hex=bg_hex, fill_hex=BAR_TRACK,
+                    top_rim_a=0.06, bot_rim_a=0.02, side_rim_a=0.0,
+                )
+                self.create_image(0, y1, anchor="nw", image=self._bg_img)
                 span = max(24, int(w * 0.28))
                 travel = max(1, w - span)
                 x = int((self._pulse / 120.0) * travel)
-                _round_rect(self, x, y1, x + span, y2, rad,
-                            fill=MINT_DEEP, outline="")
+                self._fg_img = _render_glass_photo(
+                    self, span, bh, rad, bg_hex=BAR_TRACK, fill_hex=MINT_DEEP,
+                    top_rim_a=0.14, bot_rim_a=0.04, side_rim_a=0.0,
+                )
+                self.create_image(x, y1, anchor="nw", image=self._fg_img)
             else:
                 ratio = min(1.0, self._value / float(self._maximum or 1))
                 if ratio <= 0:
-                    _round_rect(self, 0, y1, w, y2, rad, fill=BAR_TRACK, outline="")
+                    self._bg_img = _render_glass_photo(
+                        self, w, bh, rad, bg_hex=bg_hex, fill_hex=BAR_TRACK,
+                        top_rim_a=0.06, bot_rim_a=0.02, side_rim_a=0.0,
+                    )
+                    self.create_image(0, y1, anchor="nw", image=self._bg_img)
                 elif ratio >= 1.0:
-                    _round_rect(self, 0, y1, w, y2, rad, fill=MINT_DEEP, outline="")
+                    self._fg_img = _render_glass_photo(
+                        self, w, bh, rad, bg_hex=bg_hex, fill_hex=MINT_DEEP,
+                        top_rim_a=0.16, bot_rim_a=0.04, side_rim_a=0.0,
+                    )
+                    self.create_image(0, y1, anchor="nw", image=self._fg_img)
                 else:
-                    fw = max(8, min(w - 6, int(w * ratio)))
-                    _round_rect(self, 0, y1, fw, y2, rad, fill=MINT_DEEP, outline="")
-                    _round_rect(self, fw + 2, y1, w, y2, rad, fill=BAR_TRACK, outline="")
+                    fw = max(6, min(w - 8, int(w * ratio)))
+                    rw = max(2, w - fw - 2)
+                    self._fg_img = _render_glass_photo(
+                        self, fw, bh, rad, bg_hex=bg_hex, fill_hex=MINT_DEEP,
+                        top_rim_a=0.16, bot_rim_a=0.04, side_rim_a=0.0,
+                    )
+                    self._bg_img = _render_glass_photo(
+                        self, rw, bh, rad, bg_hex=bg_hex, fill_hex=BAR_TRACK,
+                        top_rim_a=0.06, bot_rim_a=0.02, side_rim_a=0.0,
+                    )
+                    self.create_image(0, y1, anchor="nw", image=self._fg_img)
+                    self.create_image(fw + 2, y1, anchor="nw", image=self._bg_img)
 
 
     class DatePicker:

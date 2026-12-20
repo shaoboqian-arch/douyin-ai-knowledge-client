@@ -215,7 +215,7 @@ def test_wiring():
           and 'self.tree.heading("reason", text="缺什么", anchor="w")' in gui)
     check("重启恢复待加工列表", "restored_gaps" in gui and "gap_items" in gui)
     check("补加工弹窗含滚动条与 AI 补齐指令",
-          "ttk.Scrollbar(box_wrap" in gui and "build_ai_patch_prompt" in gui)
+          "GlassScrollbar(box_wrap" in gui and "build_ai_patch_prompt" in gui)
     check("顶栏新增刷新数据且无收起按钮",
           "def refresh_data(" in gui and "def _apply_data_refresh(" in gui
           and 'text="刷新数据"' in gui and 'text="导出文件夹"' in gui

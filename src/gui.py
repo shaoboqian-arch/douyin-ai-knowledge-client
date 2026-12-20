@@ -24,15 +24,15 @@ from common import (
 from ui_kit import (
     ACCENT, BG, BORDER, CARD, CARD_LINE, CYAN, DONE_BG, ERR, ERR_BG, ERR_BORDER,
     MUTED, PANEL, ROW_ALT, SURFACE, TEXT, TRACK, WARN,
-    CapsuleButton, DatePicker, PhaseBadge, ProgressBar, RoundedEntry, Tooltip,
-    apply_icon, apply_theme, center, fonts, num_font,
+    CapsuleButton, DatePicker, GlassCard, GlassScrollbar, PhaseBadge, ProgressBar,
+    RoundedEntry, Tooltip, apply_icon, apply_theme, center, fonts, num_font,
 )
 
 W = 780
-BASE_H = 338
-PANEL_H = 392
-PANEL_COMPACT_H = 238
-HINT_H = 76
+BASE_H = 342
+PANEL_H = 420
+PANEL_COMPACT_H = 264
+HINT_H = 78
 
 GROUPS = (("video", "视频"), ("album", "图集"), ("ai", "其中 · AI 笔记"))
 
@@ -67,11 +67,9 @@ def _blank_stats():
 
 
 def _card(parent, title, title_font):
-    """带标题的分区卡片，返回可放内容的 body。"""
-    outer = tk.Frame(parent, bg=CARD, highlightbackground=CARD_LINE,
-                     highlightthickness=1)
-    inner = tk.Frame(outer, bg=CARD, padx=20, pady=15)
-    inner.pack(fill="both", expand=True)
+    """QuotaView V3 圆角炭灰玻璃分区卡片，返回 (outer, body)。"""
+    outer = GlassCard(parent, parent_bg=BG, fill=CARD, radius=14, padx=20, pady=15)
+    inner = outer.body
     tk.Label(inner, text=title, font=title_font,
              bg=CARD, fg=TEXT, anchor="w").pack(fill="x", pady=(0, 12))
     body = tk.Frame(inner, bg=CARD)
@@ -128,24 +126,26 @@ class App:
         # 标题行
         head = tk.Frame(f, bg=BG)
         head.grid(row=0, column=0, sticky="ew")
-        head.columnconfigure(0, weight=1)
+        head.columnconfigure(1, weight=1)
         tk.Label(head, text="抖音收藏整理", font=(family, 16, "bold"),
                  bg=BG, fg=TEXT, anchor="w").grid(row=0, column=0, sticky="w")
+        ver_pill = PhaseBadge(head, text=f"V{VERSION}", font=(family, 8), width=52, height=20, bg=BG)
+        ver_pill.grid(row=0, column=1, sticky="w", padx=(10, 0), pady=(2, 0))
         self.btn = CapsuleButton(head, text="⚠️ 全仓同步", command=self.primary_action,
                                  primary=True, width=118, height=34,
                                  font=(family, 10, "bold"))
-        self.btn.grid(row=0, column=1, sticky="e", padx=(0, 8))
+        self.btn.grid(row=0, column=2, sticky="e", padx=(0, 8))
         Tooltip(self.btn, lambda: "必做的一次全收藏扫描：扫完重建知识库，再导出所选范围；"
                                   "每条收藏约 1 秒，用时随收藏数等比变化",
                 font=font_small)
         self.refresh_btn = CapsuleButton(head, text="刷新数据", command=self.refresh_data,
                                          width=88, height=34, font=font_small)
-        self.refresh_btn.grid(row=0, column=2, sticky="e", padx=(0, 8))
+        self.refresh_btn.grid(row=0, column=3, sticky="e", padx=(0, 8))
         Tooltip(self.refresh_btn,
                 lambda: "重读本机项目与知识库最新结果，刷新计数与待加工清单，不联网采集、不生成文件夹",
                 font=font_small)
         CapsuleButton(head, text="设置", command=self.open_settings, width=68,
-                      height=34, font=font_small).grid(row=0, column=3, sticky="e")
+                      height=34, font=font_small).grid(row=0, column=4, sticky="e")
 
         self.summary = tk.Label(f, text="正在读取知识库现状…", font=font_small,
                                 bg=BG, fg=MUTED, anchor="w")
@@ -261,8 +261,8 @@ class App:
 
     # ---------------------------------------------------------------- 进度表
     def _build_panel(self, parent):
-        p = tk.Frame(parent, bg=CARD, highlightbackground=CARD_LINE,
-                     highlightthickness=1, padx=20, pady=15)
+        outer = GlassCard(parent, parent_bg=BG, fill=CARD, radius=14, padx=20, pady=16)
+        p = outer.body
         p.columnconfigure(0, weight=1)
         p.rowconfigure(3, weight=1)
 
@@ -275,25 +275,42 @@ class App:
             b.grid(row=0, column=i, padx=(0, 6))
             self.badges[key] = b
 
-        tbl = tk.Frame(p, bg=BG, highlightbackground=CARD_LINE, highlightthickness=1,
-                       padx=16, pady=10)
-        tbl.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(12, 10))
-        tbl.columnconfigure(0, weight=2)
-        for j in (1, 2, 3):
-            tbl.columnconfigure(j, weight=1)
-        for j, c in enumerate(("类别", "总数", "已写出", "待加工")):
-            tk.Label(tbl, text=c, font=self.font_small, fg=MUTED, bg=BG,
-                     anchor="w" if j == 0 else "e").grid(
-                row=0, column=j, sticky="ew", padx=(0, 8 if j < 3 else 0), pady=(0, 4))
+        # QuotaView V3 三栏 KPI 玻璃指标卡（替代老旧 Consolas 文本方框表格）
+        kpi_row = tk.Frame(p, bg=CARD)
+        kpi_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(14, 12))
+        for j in range(len(GROUPS)):
+            kpi_row.columnconfigure(j, weight=1, uniform="kpi")
         self.cell = {}
-        for i, (g, name) in enumerate(GROUPS, 1):
-            tk.Label(tbl, text=name, font=self.font_small, fg=TEXT, bg=BG,
-                     anchor="w").grid(row=i, column=0, sticky="w", pady=1)
-            for j, key in enumerate(("total", "ok", "gap"), 1):
-                v = tk.Label(tbl, text="0", font=num_font(10), fg=TEXT, bg=BG,
-                             anchor="e")
-                v.grid(row=i, column=j, sticky="e", padx=(0, 8 if j < 3 else 0), pady=1)
-                self.cell[(g, key)] = v
+        tile_fill = "#1A1A1A"
+        for j, (g, name) in enumerate(GROUPS):
+            pad_r = (0, 10) if j < len(GROUPS) - 1 else (0, 0)
+            tile = GlassCard(
+                kpi_row, parent_bg=CARD, fill=tile_fill, radius=12,
+                padx=14, pady=10, top_rim=0.14, bot_rim=0.05, side_rim=0.02,
+            )
+            tile.grid(row=0, column=j, sticky="ew", padx=pad_r)
+            tb = tile.body
+            tk.Label(tb, text=name, font=self.font_small, fg=MUTED, bg=tile_fill,
+                     anchor="w").pack(fill="x")
+            total_lbl = tk.Label(tb, text="0", font=num_font(17, bold=True), fg=TEXT,
+                                 bg=tile_fill, anchor="w")
+            total_lbl.pack(fill="x", pady=(2, 4))
+            self.cell[(g, "total")] = total_lbl
+
+            sub = tk.Frame(tb, bg=tile_fill)
+            sub.pack(fill="x")
+            tk.Label(sub, text="已写出 ", font=self.font_small, fg=MUTED,
+                     bg=tile_fill).pack(side="left")
+            ok_lbl = tk.Label(sub, text="0", font=num_font(9, bold=True), fg=CYAN,
+                              bg=tile_fill)
+            ok_lbl.pack(side="left")
+            tk.Label(sub, text="  ·  待加工 ", font=self.font_small, fg=MUTED,
+                     bg=tile_fill).pack(side="left")
+            gap_lbl = tk.Label(sub, text="0", font=num_font(9, bold=True), fg=MUTED,
+                               bg=tile_fill)
+            gap_lbl.pack(side="left")
+            self.cell[(g, "ok")] = ok_lbl
+            self.cell[(g, "gap")] = gap_lbl
 
         gap_row = tk.Frame(p, bg=CARD)
         gap_row.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(2, 6))
@@ -315,7 +332,7 @@ class App:
         self.tree.tag_configure("odd", background=ROW_ALT)
         self._tree_font = tkfont.Font(root=self.root, font=self.font_small)
         self._reclip_job = None
-        self.tree_sb = ttk.Scrollbar(p, orient="vertical", command=self.tree.yview)
+        self.tree_sb = GlassScrollbar(p, orient="vertical", command=self.tree.yview, bg=CARD, width=10)
         self.tree.configure(yscrollcommand=self.tree_sb.set)
         self.tree.grid(row=3, column=0, sticky="nsew")
         self.tree_sb.grid(row=3, column=1, sticky="ns")
@@ -330,15 +347,17 @@ class App:
         self.tree.bind("<Return>", self._open_gap)
         self.tree.bind("<Double-1>", self._open_gap)
 
-        self.hint = tk.Frame(p, bg=ERR_BG, highlightbackground=ERR_BORDER,
-                             highlightthickness=1, padx=12, pady=8)
+        self.hint = GlassCard(
+            p, parent_bg=CARD, fill=ERR_BG, radius=10, padx=14, pady=10,
+            top_rim=0.24, bot_rim=0.08, side_rim=0.04, rim_hex=ERR,
+        )
         self.hint.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        self.hint_label = tk.Label(self.hint, text="", font=self.font_small,
+        self.hint_label = tk.Label(self.hint.body, text="", font=self.font_small,
                                    fg=TEXT, bg=ERR_BG, justify="left", anchor="w",
                                    wraplength=620)
         self.hint_label.pack(fill="x")
         self.hint.grid_remove()
-        return p
+        return outer
 
     def resize(self):
         h = BASE_H
@@ -431,7 +450,11 @@ class App:
 
     def refresh_table(self):
         for (g, key), lbl in self.cell.items():
-            lbl.configure(text=f"{self.stats[g][key]:,}")
+            val = int(self.stats[g][key])
+            if key == "gap":
+                lbl.configure(text=f"{val:,}", fg=ERR if val > 0 else MUTED)
+            else:
+                lbl.configure(text=f"{val:,}")
         n = len(self.gaps)
         self.gap_title.configure(text=gap_heading(n), fg=ERR if n else MUTED)
         self.tree.delete(*self.tree.get_children())
@@ -518,15 +541,16 @@ class App:
         tk.Label(f, text="这些条目缺 AI 判定 / 转写 / 介绍 / 概念；补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次，"
                         "不必重新采集。", font=self.font_small, bg=BG, fg=MUTED,
                  anchor="w", justify="left").grid(row=1, column=0, sticky="ew", pady=(2, 10))
-        box_wrap = tk.Frame(f, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
-        box_wrap.grid(row=2, column=0, sticky="nsew")
+        box_card = GlassCard(f, parent_bg=BG, fill=PANEL, radius=12, padx=12, pady=10)
+        box_card.grid(row=2, column=0, sticky="nsew")
+        box_wrap = box_card.body
         box_wrap.columnconfigure(0, weight=1)
         box_wrap.rowconfigure(0, weight=1)
         box = tk.Text(box_wrap, font=self.font_small, bg=PANEL, fg=TEXT,
                       insertbackground=TEXT, selectbackground=TRACK,
-                      selectforeground=TEXT, relief="flat",
-                      wrap="word", padx=12, pady=10, height=10)
-        sb = ttk.Scrollbar(box_wrap, orient="vertical", command=box.yview)
+                      selectforeground=TEXT, relief="flat", borderwidth=0, highlightthickness=0,
+                      wrap="word", padx=4, pady=2, height=10)
+        sb = GlassScrollbar(box_wrap, orient="vertical", command=box.yview, bg=PANEL, width=10)
         box.configure(yscrollcommand=sb.set)
         box.grid(row=0, column=0, sticky="nsew")
         sb.grid(row=0, column=1, sticky="ns")
@@ -1330,7 +1354,7 @@ class App:
             return
 
 
-def run():
+def run_tk():
     try:
         root = tk.Tk()
         apply_theme(root)
@@ -1349,3 +1373,14 @@ def run():
         except Exception:
             pass
         raise
+
+
+def run():
+    if os.environ.get("USE_TK_UI") != "1":
+        try:
+            import web_ui
+            if web_ui.run():
+                return 0
+        except Exception:
+            pass
+    return run_tk()
