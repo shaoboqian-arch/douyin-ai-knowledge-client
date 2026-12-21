@@ -125,12 +125,37 @@ def current_version():
     return m.group(1) if m else ""
 
 
-def scan_artifacts(local_secrets, version):
-    """安装包隐私：exe 明文、便携版内文本、便携版文件清单、PyInstaller datas。"""
+ARTIFACT_WXID_RE = re.compile(r"wxid_[a-z0-9_-]{8,}")
+
+
+def _decode_views(data):
+    """同一段字节按 UTF-8 与 UTF-16LE 两种方式解码，覆盖二进制里的宽字符串。"""
+    return (data.decode("utf-8", "ignore"), data.decode("utf-16-le", "ignore"))
+
+
+def scan_identity_bytes(data, where):
+    """成品包字节里的 wxid 与带真实用户名的绝对路径。只报位置与类别。"""
+    problems = []
+    views = list(_decode_views(data))  # 路径匹配区分大小写，与源码文本扫描口径一致
+    if any(ARTIFACT_WXID_RE.search(v.lower()) for v in views):
+        problems.append(f"{where} 含 wxid")
+    for v in views:
+        for rx in PATH_RES:
+            for m in rx.finditer(v):
+                seg = m.group(1)
+                if seg in PATH_PLACEHOLDERS or seg.startswith(("<", "{", "$", "…")):
+                    continue
+                problems.append(f"{where} 含带真实用户名的绝对路径")
+                break
+    return sorted(set(problems))
+
+
+def scan_artifacts(local_secrets, version, dist_dir=None):
+    """安装包隐私：exe 明文、便携版内全部文件字节、便携版文件清单、PyInstaller datas。"""
     problems, checked = [], 0
     if not version:
         return ["读不到 src/common.py 的 VERSION"], 0
-    dist = os.path.join(ROOT, "dist")
+    dist = dist_dir or os.path.join(ROOT, "dist")
     exe = os.path.join(dist, f"抖音收藏整理-Setup-V{version}.exe")
     zpath = os.path.join(dist, f"抖音收藏整理-V{version}-便携版.zip")
     if not os.path.isfile(exe) or not os.path.isfile(zpath):
@@ -144,7 +169,9 @@ def scan_artifacts(local_secrets, version):
                 problems.append(f"{where} 命中名单第 {i} 项")
 
     with open(exe, "rb") as f:
-        hit(f.read().decode("utf-8", "ignore"), "Setup exe")
+        exe_bytes = f.read()
+        hit(exe_bytes.decode("utf-8", "ignore"), "Setup exe")
+    problems += scan_identity_bytes(exe_bytes, "Setup exe")
     checked += 1
 
     allowed = {"抖音收藏整理/抖音收藏整理.exe", "抖音收藏整理/说明.md",
@@ -154,10 +181,17 @@ def scan_artifacts(local_secrets, version):
         extra = names - allowed
         if extra:
             problems.append(f"便携版夹带了 {len(extra)} 个非预期文件")
-        for name in names:
+        for name in sorted(names):
+            where = f"便携版 {name}" if name in allowed else "便携版非预期文件"
+            data = z.read(name)
             if name.lower().endswith((".md", ".txt", ".json", ".csv", ".log")):
-                hit(z.read(name).decode("utf-8", "ignore"), f"便携版 {name}")
-                checked += 1
+                hit(data.decode("utf-8", "ignore"), where)
+            # 包内 exe 等二进制也做字节扫描（名单字面量 + wxid + 本机用户路径）
+            elif not name.endswith("/"):
+                hit(data.decode("utf-8", "ignore"), where)
+            problems += scan_identity_bytes(name.encode("utf-8"), "便携版文件名")
+            problems += scan_identity_bytes(data, where)
+            checked += 1
     checked += 1
 
     spec = os.path.join(ROOT, "build", "douyin_sync.spec")

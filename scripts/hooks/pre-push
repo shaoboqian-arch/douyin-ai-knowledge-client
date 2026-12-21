@@ -1,0 +1,37 @@
+#!/bin/sh
+# 净化门禁：推公开仓前必须通过 tests/verify_public_safe.py
+# 明知故犯时：SKIP_PUBLIC_CHECK=1 git push
+# 安装方式：python scripts/install_git_hooks.py
+if [ "$SKIP_PUBLIC_CHECK" = "1" ]; then
+    echo "[pre-push] 已按 SKIP_PUBLIC_CHECK=1 跳过净化门禁"
+    exit 0
+fi
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# 自动探测 Python：优先 PATH 中的 python / python3 / py，不写死任何本机路径
+PY=""
+for cand in python python3; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys" >/dev/null 2>&1; then
+        PY="$cand"
+        break
+    fi
+done
+if [ -z "$PY" ] && command -v py >/dev/null 2>&1 && py -3 -c "import sys" >/dev/null 2>&1; then
+    PY="py -3"
+fi
+if [ -z "$PY" ] && [ -x "/c/Program Files/Python312/python.exe" ]; then
+    PY="/c/Program Files/Python312/python.exe"
+fi
+if [ -z "$PY" ]; then
+    echo "[pre-push] 找不到可用的 Python，无法运行净化门禁，推送已阻止。"
+    echo "           安装 Python 并加入 PATH 后再推；确需绕过用：SKIP_PUBLIC_CHECK=1 git push"
+    exit 1
+fi
+
+PYTHONIOENCODING=utf-8 $PY tests/verify_public_safe.py || {
+    echo ""
+    echo "[pre-push] 净化门禁未通过，推送已阻止。"
+    echo "           修完再推；确需绕过用：SKIP_PUBLIC_CHECK=1 git push"
+    exit 1
+}
+exit 0
