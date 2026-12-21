@@ -284,10 +284,82 @@ def test_schedule_and_hidden_spawn():
     print("PASS test_schedule_and_hidden_spawn")
 
 
+def test_last_run_new_parity():
+    import homepage_monitor as hm
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg_file = os.path.join(tmp, "settings.json")
+        st_file = os.path.join(tmp, "hp_state.json")
+        os.environ["DYSYNC_SETTINGS"] = cfg_file
+        os.environ["DYSYNC_HOMEPAGE_STATE"] = st_file
+        try:
+            cfg = {
+                "project_dir": tmp,
+                "homepage_monitor": {
+                    "enabled": True,
+                    "targets": [
+                        {"id": "t1", "name": "A", "url": "https://www.douyin.com/user/aaa", "dest": tmp, "enabled": True, "in_place": True},
+                        {"id": "t2", "name": "B", "url": "https://www.douyin.com/user/bbb", "dest": tmp, "enabled": True, "in_place": True},
+                    ],
+                },
+            }
+            with open(cfg_file, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False)
+
+            # 1) 第一轮：run_id = r1，两目标均参与 (+5, +3) -> total_new == 8
+            hm.save_state({
+                "last_run_id": "r1",
+                "last_run_at": "2026-12-21 09:05:00",
+                "targets": {
+                    "t1": {"ok": True, "id": "t1", "new_count": 5, "run_id": "r1", "finished_at": "2026-12-21 09:01:00"},
+                    "t2": {"ok": True, "id": "t2", "new_count": 3, "run_id": "r1", "finished_at": "2026-12-21 09:05:00"},
+                },
+            })
+            snap1 = hm.refresh_counts(cfg)
+            assert snap1["total_new"] == 8, f"expected 8 got {snap1['total_new']}"
+            assert sum(t["current_new_count"] for t in snap1["targets"]) == 8
+            assert all(t["in_last_run"] for t in snap1["targets"])
+
+            # 2) 第二轮：run_id = r2，仅 t2 参与 (+2) -> total_new == 2，t1 不再算入本轮
+            hm.save_state({
+                "last_run_id": "r2",
+                "last_run_at": "2026-12-21 10:00:00",
+                "targets": {
+                    "t1": {"ok": True, "id": "t1", "new_count": 5, "run_id": "r1", "finished_at": "2026-12-21 09:01:00"},
+                    "t2": {"ok": True, "id": "t2", "new_count": 2, "run_id": "r2", "finished_at": "2026-12-21 10:00:00"},
+                },
+            })
+            snap2 = hm.refresh_counts(cfg)
+            assert snap2["total_new"] == 2, f"expected 2 got {snap2['total_new']}"
+            by_id2 = {t["id"]: t for t in snap2["targets"]}
+            assert by_id2["t1"]["in_last_run"] is False and by_id2["t1"]["current_new_count"] == 0
+            assert by_id2["t2"]["in_last_run"] is True and by_id2["t2"]["current_new_count"] == 2
+            assert sum(t["current_new_count"] for t in snap2["targets"]) == snap2["total_new"]
+
+            # 3) 兼容旧版无 last_run_id：按时间聚类仅计当天批次
+            hm.save_state({
+                "last_run_at": "2026-12-21 09:25:16",
+                "targets": {
+                    "t1": {"ok": True, "id": "t1", "new_count": 1488, "finished_at": "2026-12-20 19:52:08"},
+                    "t2": {"ok": True, "id": "t2", "new_count": 23, "finished_at": "2026-12-21 09:24:31"},
+                },
+            })
+            snap3 = hm.refresh_counts(cfg)
+            assert snap3["total_new"] == 23, f"expected 23 got {snap3['total_new']}"
+            by_id3 = {t["id"]: t for t in snap3["targets"]}
+            assert by_id3["t1"]["in_last_run"] is False and by_id3["t1"]["current_new_count"] == 0
+            assert by_id3["t2"]["in_last_run"] is True and by_id3["t2"]["current_new_count"] == 23
+        finally:
+            os.environ.pop("DYSYNC_SETTINGS", None)
+            os.environ.pop("DYSYNC_HOMEPAGE_STATE", None)
+    print("PASS test_last_run_new_parity")
+
+
 if __name__ == "__main__":
     test_cross_process_lock()
     test_config_roundtrip()
     test_atomic_restore_and_exit_code()
     test_schedule_and_hidden_spawn()
+    test_last_run_new_parity()
     test_web_api_endpoints()
     print("ALL HOMEPAGE MONITOR TESTS PASSED")

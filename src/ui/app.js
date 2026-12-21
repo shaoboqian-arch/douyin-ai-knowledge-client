@@ -337,9 +337,13 @@
       } else if (last.ok === false) {
         badge.className = "hp-badge err";
         badge.textContent = last.error_code === "cookie" ? "Cookie失效" : "失败";
-      } else if (last.ok === true) {
+      } else if (last.ok === true && t.in_last_run) {
+        const curNew = Number(t.current_new_count || 0);
         badge.className = "hp-badge ok";
-        badge.textContent = (last.new_count || 0) > 0 ? `新增 ${last.new_count}` : "无新增";
+        badge.textContent = curNew > 0 ? `新增 ${curNew}` : "无新增";
+      } else if (last.ok === true) {
+        badge.className = "hp-badge";
+        badge.textContent = !t.enabled ? "已停用" : (t.due ? "待巡检" : "冷却中");
       } else {
         badge.className = "hp-badge";
         badge.textContent = t.enabled ? "待巡检" : "已停用";

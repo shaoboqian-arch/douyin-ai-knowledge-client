@@ -447,6 +447,45 @@ def refresh_counts(cfg: dict | None = None) -> dict:
     relogin_path = resolve_relogin_script(project, hp.get("relogin_script", ""))
     saved = load_state()
     by_id = saved.get("targets") if isinstance(saved.get("targets"), dict) else {}
+    last_run_id = str(saved.get("last_run_id") or "").strip()
+
+    def _parse_ts(val: str) -> float:
+        s = str(val or "").strip()
+        if not s:
+            return 0.0
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+            try:
+                return dt.datetime.strptime(s[:19], fmt).timestamp()
+            except ValueError:
+                pass
+        return 0.0
+
+    # 判定属于最近一轮批次的目标 ID 集合（优先 run_id；兼容旧版无 last_run_id 时按完成时间聚类）
+    last_run_ids: set[str] = set()
+    if last_run_id:
+        for tid_k, rec in by_id.items():
+            if isinstance(rec, dict) and str(rec.get("run_id") or "").strip() == last_run_id:
+                last_run_ids.add(tid_k)
+    elif by_id:
+        timed = []
+        for tid_k, rec in by_id.items():
+            if isinstance(rec, dict) and rec.get("finished_at"):
+                ts_val = _parse_ts(rec.get("finished_at"))
+                if ts_val > 0:
+                    timed.append((ts_val, tid_k))
+        if timed:
+            timed.sort(reverse=True)
+            anchor_ts = timed[0][0]
+            saved_last_ts = _parse_ts(saved.get("last_run_at") or "")
+            if saved_last_ts > 0 and abs(saved_last_ts - anchor_ts) <= 1800:
+                anchor_ts = max(anchor_ts, saved_last_ts)
+            prev_ts = anchor_ts
+            for ts_val, tid_k in timed:
+                if prev_ts - ts_val <= 1800:
+                    last_run_ids.add(tid_k)
+                    prev_ts = ts_val
+                else:
+                    break
 
     targets_out = []
     seen_dests: set[str] = set()
@@ -469,7 +508,9 @@ def refresh_counts(cfg: dict | None = None) -> dict:
         last = by_id.get(t["id"]) if isinstance(by_id.get(t["id"]), dict) else {}
         if last and last.get("ok") is False:
             any_error = True
-        total_new += int(last.get("new_count") or 0) if last else 0
+        in_last_run = t["id"] in last_run_ids
+        current_new = int(last.get("new_count") or 0) if (in_last_run and last and last.get("ok") is True) else 0
+        total_new += current_new
         due_info = compute_due_info(t, last, now=now_dt)
         if due_info["due"]:
             due_count += 1
@@ -499,6 +540,8 @@ def refresh_counts(cfg: dict | None = None) -> dict:
             "target_dir": target_dir,
             "file_count": fcount,
             "last_run": last,
+            "in_last_run": in_last_run,
+            "current_new_count": current_new,
             "due": due_info["due"],
             "interval_label": due_info["interval_label"],
             "next_due_at": due_info["next_due_at"],
@@ -519,6 +562,7 @@ def refresh_counts(cfg: dict | None = None) -> dict:
         "due_count": due_count,
         "total_files": total_files,
         "total_new": total_new,
+        "last_run_id": last_run_id,
         "any_error": any_error,
         "last_run_at": saved.get("last_run_at", ""),
         "last_summary": saved.get("last_summary", ""),
@@ -820,7 +864,8 @@ def _update_streak(res: dict, prev_last: dict) -> dict:
 
 
 def run_all(cfg: dict | None = None, target_id: str | None = None,
-            cancel=None, on_progress=None, only_due: bool = False) -> dict:
+            cancel=None, on_progress=None, only_due: bool = False,
+            on_target_start=None, on_target_done=None) -> dict:
     """持有项目互斥体按巡检计划执行单个、到期或全部已启用主页日更目标。"""
     cfg = cfg or config.load()
     hp = config.normalize_homepage_monitor(cfg.get("homepage_monitor"))
@@ -854,6 +899,7 @@ def run_all(cfg: dict | None = None, target_id: str | None = None,
 
     py = detect.resolve_python(project, cfg.get("python", ""))
     cookie_path = resolve_cookie_path(project, hp.get("cookie_file", ""))
+    run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:19]
     results = []
     skipped_fast = 0
     try:
@@ -871,6 +917,8 @@ def run_all(cfg: dict | None = None, target_id: str | None = None,
         for idx, t in enumerate(selected, 1):
             if cancel is not None and cancel.is_set():
                 break
+            if on_target_start:
+                on_target_start(t["id"])
             prev_last = saved_targets.get(t["id"]) or {}
             pr = probe_map.get(t["id"]) or {}
             if pr.get("probed") is True and pr.get("unseen_count") == 0:
@@ -893,6 +941,7 @@ def run_all(cfg: dict | None = None, target_id: str | None = None,
                     "new_count": 0,
                     "new_files": [],
                     "fast_probe": True,
+                    "run_id": run_id,
                     "settings_restored": True,
                     "settings_sha_ok": True,
                 }, prev_last)
@@ -900,21 +949,30 @@ def run_all(cfg: dict | None = None, target_id: str | None = None,
                 results.append(res)
                 saved_targets[t["id"]] = res
                 saved["targets"] = saved_targets
+                saved["last_run_id"] = run_id
                 saved["last_run_at"] = now_s
+                saved["last_run_new"] = sum(int(r.get("new_count") or 0) for r in results)
                 save_state(saved)
+                if on_target_done:
+                    on_target_done(res)
                 continue
 
             earliest = _incremental_earliest(prev_last) if prev_last.get("ok") else ""
             if on_progress:
                 on_progress(f"[{idx}/{len(selected)}] 正在巡检：{t['name']}…")
             res = run_target(t, project, py, cookie_path, cancel=cancel, on_progress=on_progress, earliest=earliest)
+            res["run_id"] = run_id
             res = _update_streak(res, prev_last)
             results.append(res)
             saved_targets[t["id"]] = res
             saved["targets"] = saved_targets
+            saved["last_run_id"] = run_id
             saved["last_run_at"] = res.get("finished_at") or _now_str()
+            saved["last_run_new"] = sum(int(r.get("new_count") or 0) for r in results)
             saved["settings_sha_ok"] = bool(res.get("settings_sha_ok"))
             save_state(saved)
+            if on_target_done:
+                on_target_done(res)
     finally:
         lock.release()
 
@@ -929,6 +987,8 @@ def run_all(cfg: dict | None = None, target_id: str | None = None,
     else:
         summary = "已取消"
 
+    saved["last_run_id"] = run_id
+    saved["last_run_new"] = new_total
     saved["last_summary"] = summary
     saved["last_run_at"] = _now_str()
     save_state(saved)

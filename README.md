@@ -6,7 +6,7 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.2.3-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.2.4-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![GUI](https://img.shields.io/badge/GUI-WebView2%20%2B%20Tkinter-19c8b9.svg)
@@ -27,6 +27,13 @@
 
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
+
+## V0.2.4 本版变更
+
+对齐主页日更「本次新增」统计口径并增强巡检实时状态同步：
+
+- **主页日更「本次新增」单一批次口径对齐**：`run_all()` 引入批次号 `run_id`，顶部「本次新增」、状态栏新增数与列表目标右侧绿色「新增 N」标签三处数字严格恒等；历史已同步但本轮未参与的目标不再残留过期绿色新增标签，改显示中性「冷却中 / 待巡检 / 已停用」；兼容旧版无 `last_run_id` 的状态文件按完成时间自动聚类
+- **巡检实时进度同步**：`web_ui` 接入每目标开始/完成回调，巡检中实时切换高亮行与刷新计数
 
 ## V0.2.3 本版变更
 
@@ -241,12 +248,12 @@ export-<范围>-<时间戳>/
 
 ## 下载安装
 
-当前版本 **V0.2.3**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.2.4**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.2.3.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.2.3-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.2.4.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.2.4-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 

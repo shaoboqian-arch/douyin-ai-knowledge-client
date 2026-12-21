@@ -349,12 +349,23 @@ class DouyinWebController:
             with self.lock:
                 self.hp_progress_text = str(text or "")
 
+        def on_t_start(tid):
+            with self.lock:
+                self.hp_current_target_id = str(tid or "")
+
+        def on_t_done(_res):
+            snap_mid = homepage_monitor.refresh_counts()
+            with self.lock:
+                self.hp_snapshot = snap_mid
+
         def work():
             res = homepage_monitor.run_all(
                 target_id=target_id or None,
                 cancel=self.hp_cancel,
                 on_progress=on_prog,
                 only_due=bool(only_due and not target_id),
+                on_target_start=on_t_start,
+                on_target_done=on_t_done,
             )
             snap = homepage_monitor.refresh_counts()
             with self.lock:
