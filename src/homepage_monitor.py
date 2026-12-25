@@ -18,6 +18,8 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
+import threading
 import time
 
 import config
@@ -67,24 +69,46 @@ async def main():
         except Exception:
             pass
         app.parameter.max_retry = 1
-        sem = asyncio.Semaphore(3)
+        sem = asyncio.Semaphore(6)
+        done_cnt = 0
+        total_cnt = len(targets)
         async def check_one(t):
+            nonlocal done_cnt
             tid = t["id"]
             sec = t["sec_uid"]
+            earliest_ts = int(t.get("earliest_ts") or 0)
             async with sem:
                 try:
                     posts = await asyncio.wait_for(
                         Account(app.parameter, cookie=cookie, sec_user_id=sec, tab="post", pages=1, count=18).run(single_page=True),
-                        timeout=15,
+                        timeout=10,
                     )
                     if not isinstance(posts, list) or not posts:
                         out[tid] = {"probed": False, "unseen_count": -1}
                         return
-                    ids = [str(p.get("aweme_id") or "") for p in posts if isinstance(p, dict) and p.get("aweme_id")]
-                    unseen = [i for i in ids if i not in known]
+                    ids = []
+                    unseen = []
+                    for p in posts:
+                        if not isinstance(p, dict):
+                            continue
+                        vid = str(p.get("aweme_id") or "")
+                        if not vid:
+                            continue
+                        ids.append(vid)
+                        if vid in known:
+                            continue
+                        try:
+                            ct = int(p.get("create_time") or 0)
+                        except (TypeError, ValueError):
+                            ct = 0
+                        if earliest_ts <= 0 or ct <= 0 or ct >= earliest_ts:
+                            unseen.append(vid)
                     out[tid] = {"probed": True, "unseen_count": len(unseen), "sample_count": len(ids)}
                 except Exception:
                     out[tid] = {"probed": False, "unseen_count": -1}
+                finally:
+                    done_cnt += 1
+                    print(f"HP_PROBE_PROGRESS={done_cnt}/{total_cnt}", flush=True)
         await asyncio.gather(*(check_one(t) for t in targets))
     print("HP_PROBE_JSON=" + json.dumps(out, ensure_ascii=False), flush=True)
 
@@ -170,6 +194,19 @@ def _incremental_earliest(last_run: dict) -> str:
         return ""
     cutoff = last_dt.date() - dt.timedelta(days=3)
     return cutoff.strftime("%Y/%m/%d")
+
+
+def _earliest_to_timestamp(earliest: str) -> int:
+    s = str(earliest or "").strip()
+    if not s:
+        return 0
+    for fmt in ("%Y/%m/%d", "%Y-%m-%d"):
+        try:
+            d = dt.datetime.strptime(s[:10], fmt)
+            return int(d.timestamp())
+        except ValueError:
+            continue
+    return 0
 
 
 def state_path() -> str:
@@ -651,8 +688,8 @@ def run_target(target: dict, project_dir: str, python_exe: str, cookie_path: str
         except OSError:
             pass
 
-    before_set = _snapshot_files(dest)
-    before_count = len(before_set)
+    before_set = set() if in_place else _snapshot_files(dest)
+    before_count = 0 if in_place else len(before_set)
     log_path = os.path.join(data_dir(), f"_hp_{_safe_mark(tid)}.log")
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
@@ -772,9 +809,14 @@ def run_target(target: dict, project_dir: str, python_exe: str, cookie_path: str
         if stage_dir and os.path.isdir(stage_dir):
             shutil.rmtree(stage_dir, ignore_errors=True)
 
-    after_set = _snapshot_files(dest)
-    after_count = len(after_set)
-    added = sorted(moved_files) if in_place else sorted(after_set - before_set)
+    if in_place:
+        after_count = _count_files(dest)
+        before_count = max(0, after_count - len(moved_files))
+        added = sorted(moved_files)
+    else:
+        after_set = _snapshot_files(dest)
+        after_count = len(after_set)
+        added = sorted(after_set - before_set)
     log_text = ""
     try:
         if os.path.isfile(log_path):
@@ -809,13 +851,19 @@ def run_target(target: dict, project_dir: str, python_exe: str, cookie_path: str
 
 
 def _fast_probe_targets(targets: list[dict], project_dir: str, python_exe: str,
-                        cookie_path: str, cancel=None) -> dict:
-    """单进程隐藏快速探测首页 18 条作品 ID，无新作品的目标直接跳过启动 main.py。"""
+                        cookie_path: str, cancel=None, on_progress=None,
+                        script_override: str | None = None,
+                        timeout_secs: float = 75.0) -> dict:
+    """单进程隐藏快速探测首页 18 条作品 ID（含 earliest 过滤、流式进度与秒级取消）。"""
     probe_items = []
     for t in targets:
         sec = _extract_sec_uid(t.get("url") or "")
         if sec:
-            probe_items.append({"id": t["id"], "sec_uid": sec})
+            probe_items.append({
+                "id": t["id"],
+                "sec_uid": sec,
+                "earliest_ts": int(t.get("earliest_ts") or 0),
+            })
     if not probe_items or not _read_cookie_nonempty(cookie_path):
         return {}
     if not python_exe or not os.path.isfile(python_exe):
@@ -823,14 +871,16 @@ def _fast_probe_targets(targets: list[dict], project_dir: str, python_exe: str,
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
     inp = json.dumps({
         "project_dir": project_dir,
         "cookie_path": cookie_path,
         "targets": probe_items,
     }, ensure_ascii=False)
+    lines: list[str] = []
     try:
         proc = subprocess.Popen(
-            [python_exe, "-c", _FAST_PROBE_SCRIPT],
+            [python_exe, "-c", script_override if script_override is not None else _FAST_PROBE_SCRIPT],
             cwd=project_dir,
             env=env,
             stdin=subprocess.PIPE,
@@ -839,12 +889,68 @@ def _fast_probe_targets(targets: list[dict], project_dir: str, python_exe: str,
             text=True,
             encoding="utf-8",
             errors="replace",
+            bufsize=1,
             **_hidden_popen_kwargs(),
         )
-        stdout, _ = proc.communicate(input=inp, timeout=90)
+        if proc.stdin:
+            try:
+                proc.stdin.write(inp)
+                proc.stdin.flush()
+            except OSError:
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
+        def _reader():
+            if not proc.stdout:
+                return
+            try:
+                for raw_line in proc.stdout:
+                    s = raw_line.rstrip("\r\n")
+                    lines.append(s)
+                    if s.startswith("HP_PROBE_PROGRESS=") and on_progress:
+                        prog = s[len("HP_PROBE_PROGRESS="):].strip()
+                        try:
+                            on_progress(f"正在快速探测新作品：{prog}…")
+                        except Exception:
+                            pass
+            except (OSError, ValueError):
+                pass
+
+        reader = threading.Thread(target=_reader, daemon=True)
+        reader.start()
+        deadline = time.monotonic() + max(1.0, float(timeout_secs))
+        while proc.poll() is None:
+            if cancel is not None and cancel.is_set():
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                reader.join(timeout=1.0)
+                return {}
+            if time.monotonic() >= deadline:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                reader.join(timeout=1.0)
+                return {}
+            time.sleep(0.15)
+        reader.join(timeout=2.0)
     except Exception:
         return {}
-    for line in reversed((stdout or "").splitlines()):
+    for line in reversed(lines):
         if line.startswith("HP_PROBE_JSON="):
             try:
                 data = json.loads(line[len("HP_PROBE_JSON="):])
@@ -861,6 +967,52 @@ def _update_streak(res: dict, prev_last: dict) -> dict:
     else:
         res["no_new_streak"] = prev_streak
     return res
+
+
+def _run_post_sync_hook(hp: dict, python_exe: str = "", timeout: int = 60) -> dict:
+    """主页日更收尾后静默执行可选的外部刷新脚本（失败不影响主流程）。"""
+    hook = str((hp or {}).get("post_sync_hook") or "").strip()
+    if not hook or not os.path.isfile(hook):
+        return {"ran": False, "ok": True, "skipped": True}
+    ext = os.path.splitext(hook)[1].lower()
+    if ext == ".py":
+        py = ""
+        if python_exe and os.path.isfile(python_exe):
+            py = python_exe
+        elif not getattr(sys, "frozen", False):
+            py = sys.executable
+        else:
+            py = shutil.which("python") or ""
+        if not py:
+            return {"ran": False, "ok": False, "error": "未找到 Python 解释器"}
+        cmd = [py, hook]
+    elif ext in (".bat", ".cmd"):
+        cmd = ["cmd.exe", "/c", hook]
+    else:
+        cmd = [hook]
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["DYSYNC_SETTINGS_PATH"] = config.settings_path()
+    env["DYSYNC_HOMEPAGE_STATE_PATH"] = state_path()
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=os.path.dirname(os.path.abspath(hook)),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            **_hidden_popen_kwargs(),
+        )
+        return {"ran": True, "ok": proc.returncode == 0, "exit": proc.returncode}
+    except subprocess.TimeoutExpired:
+        return {"ran": True, "ok": False, "error": f"钩子超时（>{timeout}s）"}
+    except Exception as exc:
+        return {"ran": True, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 def run_all(cfg: dict | None = None, target_id: str | None = None,
@@ -902,17 +1054,29 @@ def run_all(cfg: dict | None = None, target_id: str | None = None,
     run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:19]
     results = []
     skipped_fast = 0
+    pending_fast_saves = 0
+    saved["last_run_id"] = run_id
+    saved["last_summary"] = f"正在巡检 {len(selected)} 个目标…"
+    save_state(saved)
     try:
-        # 仅对已成功同步过的增量目标做单进程快速探测
-        inc_candidates = [
-            t for t in selected
-            if (saved_targets.get(t["id"]) or {}).get("ok") and _extract_sec_uid(t.get("url") or "")
-        ]
+        # 仅对已成功同步过的增量目标做单进程快速探测（附带 earliest_ts 防误报空跑）
+        inc_candidates = []
+        for t in selected:
+            prev_rec = saved_targets.get(t["id"]) or {}
+            if prev_rec.get("ok") and _extract_sec_uid(t.get("url") or ""):
+                earliest_str = _incremental_earliest(prev_rec)
+                inc_candidates.append({
+                    **t,
+                    "earliest_ts": _earliest_to_timestamp(earliest_str),
+                })
         probe_map = {}
         if len(inc_candidates) >= 2 and not (cancel is not None and cancel.is_set()):
             if on_progress:
-                on_progress(f"正在快速探测 {len(inc_candidates)} 个目标是否有新作品…")
-            probe_map = _fast_probe_targets(inc_candidates, project, py, cookie_path, cancel=cancel)
+                on_progress(f"正在快速探测新作品：0/{len(inc_candidates)}…")
+            probe_map = _fast_probe_targets(
+                inc_candidates, project, py, cookie_path,
+                cancel=cancel, on_progress=on_progress,
+            )
 
         for idx, t in enumerate(selected, 1):
             if cancel is not None and cancel.is_set():
@@ -946,17 +1110,23 @@ def run_all(cfg: dict | None = None, target_id: str | None = None,
                     "settings_sha_ok": True,
                 }, prev_last)
                 skipped_fast += 1
+                pending_fast_saves += 1
                 results.append(res)
                 saved_targets[t["id"]] = res
                 saved["targets"] = saved_targets
                 saved["last_run_id"] = run_id
                 saved["last_run_at"] = now_s
                 saved["last_run_new"] = sum(int(r.get("new_count") or 0) for r in results)
-                save_state(saved)
+                if pending_fast_saves >= 5 or idx == len(selected):
+                    save_state(saved)
+                    pending_fast_saves = 0
                 if on_target_done:
                     on_target_done(res)
                 continue
 
+            if pending_fast_saves > 0:
+                save_state(saved)
+                pending_fast_saves = 0
             earliest = _incremental_earliest(prev_last) if prev_last.get("ok") else ""
             if on_progress:
                 on_progress(f"[{idx}/{len(selected)}] 正在巡检：{t['name']}…")
@@ -993,12 +1163,15 @@ def run_all(cfg: dict | None = None, target_id: str | None = None,
     saved["last_run_at"] = _now_str()
     save_state(saved)
 
+    hook_res = _run_post_sync_hook(hp, python_exe=py) if results else {"ran": False, "ok": True, "skipped": True}
+
     return {
         "ok": all_ok,
         "summary": summary,
         "new_total": new_total,
         "fast_skipped": skipped_fast,
         "settings_sha_ok": all(r.get("settings_sha_ok") for r in results) if results else True,
+        "hook": hook_res,
         "results": results,
     }
 

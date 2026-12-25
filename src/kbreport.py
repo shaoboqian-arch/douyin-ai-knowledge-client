@@ -133,10 +133,12 @@ def build(project, kb_dir, cfg, collect, ids, rows, prev_rows, concepts_map,
             identity = f"{who}（sec_uid 未复核）{tail}"
             identity_state = WARN
     elif matched:
-        identity = f"{acct.get('nickname') or '（未取到昵称）'}（sec_uid 匹配），采集 {total} 条"
+        mode_note = "（快速增量，遇已存早停）" if (collect or {}).get("collect_mode") == "incremental" else ""
+        identity = f"{acct.get('nickname') or '（未取到昵称）'}（sec_uid 匹配），采集 {total} 条{mode_note}"
         identity_state = OK
     else:
-        identity = f"{acct.get('nickname') or '未知'}（sec_uid 未匹配），采集 {total} 条"
+        mode_note = "（快速增量，遇已存早停）" if (collect or {}).get("collect_mode") == "incremental" else ""
+        identity = f"{acct.get('nickname') or '未知'}（sec_uid 未匹配），采集 {total} 条{mode_note}"
         identity_state = WARN
 
     # 新增 / 取消

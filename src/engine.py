@@ -585,8 +585,11 @@ def _run_rebuild_phase(python, project, logs, kb_enabled, on_event, on_progress,
 
 
 def sync(dest, frm="", to="", on_event=None, on_progress=None, cancel=None,
-         project_dir=None, skip_if_unchanged=True):
+         project_dir=None, skip_if_unchanged=True, incremental=False):
     """采集 → 对比 → 清洗与质量门重建 → 导出，写成一批交付。
+
+    incremental=True 时透传 `--incremental` 给采集脚本（遇已存连续 2 页即早停并合并旧库）；
+    若本地无旧 favorites_raw.json 基线，则自动回退全仓采集。
 
     锁的范围就是这一整段：入口拿、`finally` 放（中途抛异常也不会漏放）；
     拿到锁后先查「每周增量入库」是否在跑，活跃即中止让路。
@@ -616,13 +619,14 @@ def sync(dest, frm="", to="", on_event=None, on_progress=None, cancel=None,
         return {"ok": False, "error": lock_err}
     try:
         return _sync_locked(dest, frm, to, cfg, st, on_event, on_progress,
-                            cancel, skip_if_unchanged=skip_if_unchanged)
+                            cancel, skip_if_unchanged=skip_if_unchanged,
+                            incremental=incremental)
     finally:
         lock.release()
 
 
 def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
-                 skip_if_unchanged=True):
+                 skip_if_unchanged=True, incremental=False):
     """`sync` 的正体：调用方已校验参数并持项目锁，这里只做编排。"""
     project = st["project_dir"]
     python = st["python"]
@@ -670,8 +674,18 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
         return stopped()
 
     # ---- 2 采集
+    effective_inc = bool(incremental) and os.path.isfile(raw) and os.path.getsize(raw) > 10
+    collect_mode = "incremental" if effective_inc else "full"
     _emit(on_event, {"type": "phase", "name": "collect"})
-    _say(on_progress, "正在采集收藏（每页约 1.5 秒）…")
+    if effective_inc:
+        _say(on_progress, "正在快速增量采集（遇已存即停）…")
+        collect_args = ["--folders", "--incremental"]
+    else:
+        if incremental:
+            _say(on_progress, "本地无旧基线，自动走全仓同步…")
+        else:
+            _say(on_progress, "正在采集收藏（每页约 1.5 秒）…")
+        collect_args = ["--folders"]
     collect_log = os.path.join(logs, "collect.log")
 
     def on_line(line):
@@ -682,10 +696,11 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
             count = parts[1].replace("累计", "").replace("条", "").strip() if len(parts) > 1 else ""
             _emit(on_event, {"type": "page", "index": int(page) if page.isdigit() else 0,
                              "count": int(count) if count.isdigit() else 0})
-            _say(on_progress, f"正在采集：第 {page} 页 · 累计 {count} 条")
+            prefix = "正在增量采集" if effective_inc else "正在采集"
+            _say(on_progress, f"{prefix}：第 {page} 页 · 累计 {count} 条")
 
     r = pipeline.run_script(python, os.path.join(project, "extract_favorites.py"),
-                            ["--folders"], project, collect_log, on_line=on_line, cancel=cancel)
+                            collect_args, project, collect_log, on_line=on_line, cancel=cancel)
     state["logs"]["collect"] = collect_log
     if r.get("cancelled"):
         return stopped()
@@ -745,7 +760,7 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
         except (OSError, ValueError):
             total = 0
     state["collect"] = {"code": r["code"], "elapsed": r["elapsed"], "pages": info.get("pages"),
-                        "total": total}
+                        "total": total, "collect_mode": collect_mode}
     _write_state(batch, state)
     state["collect"].update({
         "gates_ok": True,

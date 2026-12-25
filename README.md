@@ -6,7 +6,7 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.2.4-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.2.6-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![GUI](https://img.shields.io/badge/GUI-WebView2%20%2B%20Tkinter-19c8b9.svg)
@@ -27,6 +27,23 @@
 
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
+
+## V0.2.6 本版变更
+
+整合收藏增量加速、界面精简重构与主页日更预检提速：
+
+- **收藏「快速增量」遇已存早停（`#16-1` + `#16-2`）**：日常增量同步透传 `--incremental`（遇已存连续 2 页即早停并合并本地旧库，无新增跳过收藏夹全量重拉，耗时从十几分钟压至 **5~10 秒**）；无基线自动回退全仓；MCP `dy_sync` 新增可选布尔参数 `incremental`
+- **重做液态玻璃「入库报告」弹窗**：修复原版误把中文键对象输出为原始 JSON 的问题，升级为模式徽标 + 4 格 KPI 指标卡 + 状态圆点结构化环节列表 + 一键复制 Markdown 表格
+- **顶栏三段净化与全页炭灰玻璃统一**：顶栏仅保留左品牌、中两大功能页切换、右 `设置 | 最小化 / 关闭`；业务操作按钮归位各功能页 `.page-toolbar`，取消「快速增量」突兀浅白主按钮，统一深炭灰玻璃 + 6px 绿色微光指示点
+- **主页日更预检提速与防误报**：`_FAST_PROBE_SCRIPT` 下沉 `earliest_ts` 时间过滤消灭置顶/旧作品误报空跑；并发从 `Semaphore(3)` 提至 `Semaphore(6)`、单目标超时 10s；支持 `HP_PROBE_PROGRESS` 实时进度与 `cancel` 秒级取消；`in_place` 模式移除双遍冗余全盘 `os.walk`；合并秒跳过目标写盘并修复巡检中途 `last_summary` 残留旧值；支持可选收尾钩子 `post_sync_hook`
+
+## V0.2.5 本版变更
+
+新增**「快速增量」同步模式**，日常增量采集不再强制翻完整个收藏库：
+
+- **遇已存早停增量采集（`#16-1` `extract_favorites.py --incremental`）**：主列表按时间倒序翻页，连续 2 页全部命中本地旧 `favorites_raw.json` 即自动早停并与旧库去重合并；无新增时跳过收藏夹全量重拉，有新增时从旧 CSV 恢复已有归属并仅对收藏夹头部按需补充，日常耗时从十几分钟降至 **5~10 秒**
+- **桌面端主按钮切换（`#16-2`）**：本地已有基线时顶栏默认突出主按钮「**快速增量**」，原「全仓同步」保留为次级校准按钮（用于定期清理取消收藏与刷新旧统计）
+- **MCP 与入库报告支持**：`dy_sync` 新增可选布尔参数 `incremental`（默认 `false`），入库报告区分标注「（快速增量，遇已存早停）」
 
 ## V0.2.4 本版变更
 
@@ -248,12 +265,12 @@ export-<范围>-<时间戳>/
 
 ## 下载安装
 
-当前版本 **V0.2.4**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.2.6**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.2.4.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.2.4-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.2.6.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.2.6-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 

@@ -20,6 +20,7 @@ HOMEPAGE_DEFAULTS = {
     "auto_sync_on_start": True,
     "cookie_file": "Volume/cookie_zhishiku.txt",
     "relogin_script": "cdp_cookie_zhishiku.py",
+    "post_sync_hook": "",
     "targets": [],
 }
 
@@ -107,7 +108,7 @@ def normalize_homepage_monitor(raw):
         raw.get("auto_sync_on_start", out["auto_sync_on_start"]),
         out["auto_sync_on_start"],
     )
-    for k in ("cookie_file", "relogin_script"):
+    for k in ("cookie_file", "relogin_script", "post_sync_hook"):
         if isinstance(raw.get(k), str):
             out[k] = raw[k].strip()
     targets = []

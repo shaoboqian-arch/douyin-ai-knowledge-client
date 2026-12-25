@@ -21,6 +21,7 @@
     gapsCache: null,
     mcpOpen: false,
     editingTargetId: "",
+    reportMarkdown: "",
   };
 
   function postHost(msg) {
@@ -72,11 +73,6 @@
 
     const isFav = name === "main";
     const isHp = name === "homepage";
-    $("btn-sync").hidden = !isFav;
-    $("btn-refresh").hidden = !isFav;
-    $("btn-hp-run-all").hidden = !isHp;
-    $("btn-hp-refresh").hidden = !isHp;
-
     $("tab-fav").classList.toggle("is-active", isFav);
     $("tab-fav").setAttribute("aria-selected", String(isFav));
     $("tab-hp").classList.toggle("is-active", isHp);
@@ -106,21 +102,42 @@
     rh.textContent = d.range_hint || "";
     rh.className = "range-hint num-hero" + (d.range_level ? ` tone-${d.range_level}` : "");
 
+    const incBtn = $("btn-inc-sync");
     const syncBtn = $("btn-sync");
     const refreshBtn = $("btn-refresh");
     const exportBtn = $("btn-export");
     if (d.busy) {
+      incBtn.hidden = true;
       syncBtn.textContent = "停止";
+      syncBtn.classList.remove("btn-key");
+      syncBtn.classList.add("danger-pill");
+      syncBtn.title = "停止当前任务";
       syncBtn.disabled = false;
       refreshBtn.disabled = true;
       exportBtn.disabled = true;
-    } else if (d.env_ready) {
-      syncBtn.textContent = "⚠️ 全仓同步";
+    } else if (d.env_ready && d.rows_ok) {
+      incBtn.hidden = false;
+      incBtn.disabled = false;
+      syncBtn.textContent = "全仓同步";
+      syncBtn.classList.remove("danger-pill", "btn-key");
+      syncBtn.title = "全量扫描全部收藏并清理已取消收藏的旧条目（耗时较长，建议低频校准使用）";
       syncBtn.disabled = false;
       refreshBtn.disabled = Boolean(d.refreshing);
-      exportBtn.disabled = !(d.rows_ok && !d.refreshing);
+      exportBtn.disabled = Boolean(d.refreshing);
+    } else if (d.env_ready) {
+      incBtn.hidden = true;
+      syncBtn.textContent = "全仓同步";
+      syncBtn.classList.remove("danger-pill");
+      syncBtn.classList.add("btn-key");
+      syncBtn.title = "首次使用需全量扫描全部收藏";
+      syncBtn.disabled = false;
+      refreshBtn.disabled = Boolean(d.refreshing);
+      exportBtn.disabled = true;
     } else {
+      incBtn.hidden = true;
       syncBtn.textContent = "设置环境";
+      syncBtn.classList.remove("danger-pill", "btn-key");
+      syncBtn.title = "初始化本机环境";
       syncBtn.disabled = false;
       refreshBtn.disabled = Boolean(d.refreshing);
       exportBtn.disabled = true;
@@ -265,8 +282,13 @@
     $("hp-prog-wrap").hidden = !hp.busy;
 
     const runBtn = $("btn-hp-run-all");
+    const runDot = $("btn-hp-run-dot");
+    const runLabel = $("btn-hp-run-label");
     const dueCount = Number(hp.due_count || 0);
-    runBtn.textContent = hp.busy ? "停止" : (dueCount > 0 ? `巡检到期 (${dueCount})` : "全量巡检");
+    runLabel.textContent = hp.busy ? "停止" : (dueCount > 0 ? `巡检到期 (${dueCount})` : "全量巡检");
+    runDot.hidden = Boolean(hp.busy);
+    runBtn.classList.toggle("danger-pill", Boolean(hp.busy));
+    runBtn.classList.toggle("btn-key", !hp.busy);
     runBtn.disabled = false;
     $("btn-hp-refresh").disabled = Boolean(hp.busy);
 
@@ -559,7 +581,7 @@
     if (p) { $("input-dest").value = p; state.dirtyFields = true; }
   });
 
-  $("btn-sync").addEventListener("click", async () => {
+  async function triggerSync(incremental) {
     if (state.data && state.data.busy) {
       showModal("停止本轮？", "已采集的原始数据会保留，但不会生成交付。", async () => {
         await api("/api/stop", {});
@@ -572,6 +594,7 @@
       dest: $("input-dest").value.trim(),
       frm: $("input-from").value.trim(),
       to: $("input-to").value.trim(),
+      incremental: Boolean(incremental),
     };
     const res = await api("/api/sync", payload);
     if (res.needs_confirm) {
@@ -584,7 +607,10 @@
     }
     if (!res.ok) showModal("无法同步", res.error || "");
     else { state.dirtyFields = false; pollOnce(); }
-  });
+  }
+
+  $("btn-inc-sync").addEventListener("click", () => triggerSync(true));
+  $("btn-sync").addEventListener("click", () => triggerSync(false));
 
   $("btn-export").addEventListener("click", async () => {
     const res = await api("/api/export", {
@@ -605,12 +631,146 @@
     else pollOnce();
   });
   $("btn-open").addEventListener("click", () => api("/api/open-folder", {}));
+  function closeReportModal() {
+    $("report-mask").hidden = true;
+    $("report-copy-hint").textContent = "";
+    $("report-copy-hint").className = "form-hint report-copy-hint";
+  }
+
+  function openReportModal(report, markdown) {
+    const rep = report || {};
+    const rows = Array.isArray(rep.rows) ? rep.rows : [];
+    const scope = rep.scope || {};
+    const scopeText = (scope.from || scope.to)
+      ? `${scope.from || "最早"} ~ ${scope.to || "最新"}`
+      : "全部收藏";
+    const acctNick = (rep.account && rep.account.nickname) ? rep.account.nickname : "";
+    const metaParts = [];
+    if (rep.generated_at) metaParts.push(rep.generated_at);
+    metaParts.push(scopeText);
+    if (acctNick) metaParts.push(acctNick);
+    if (rep.version) metaParts.push(`V${rep.version}`);
+    $("report-meta").textContent = metaParts.join(" · ");
+
+    const pill = $("report-mode-pill");
+    const isRetry = rep.mode === "retry";
+    const isInc = rows.some((r) => String(r["结果"] || "").includes("快速增量"));
+    if (isRetry) {
+      pill.textContent = "续跑";
+      pill.className = "report-mode-pill is-retry";
+      pill.hidden = false;
+    } else if (isInc) {
+      pill.textContent = "快速增量";
+      pill.className = "report-mode-pill";
+      pill.hidden = false;
+    } else if (rep.mode === "sync") {
+      pill.textContent = "全仓同步";
+      pill.className = "report-mode-pill is-full";
+      pill.hidden = false;
+    } else {
+      pill.hidden = true;
+    }
+
+    const kpiBox = $("report-kpis");
+    kpiBox.textContent = "";
+    const m = rep.metrics || null;
+    if (m && typeof m === "object") {
+      const kpis = [
+        { label: "总收藏", num: fmt(m.total || 0), cls: "", sub: "" },
+        {
+          label: "本次新增",
+          num: Number(m.new || 0) > 0 ? `+${fmt(m.new)}` : "0",
+          cls: Number(m.new || 0) > 0 ? (Number(m.new_pending || 0) > 0 ? "is-warn" : "is-ok") : "",
+          sub: Number(m.new_pending || 0) > 0 ? `含 ${fmt(m.new_pending)} 待判定` : "",
+        },
+        { label: "本次取消", num: fmt(m.removed || 0), cls: "", sub: "" },
+        {
+          label: "AI 笔记",
+          num: fmt(m.ai || 0),
+          cls: "",
+          sub: Number(m.concepts || 0) > 0 ? `${fmt(m.concepts)} 概念` : "",
+        },
+      ];
+      for (const k of kpis) {
+        const card = document.createElement("div");
+        card.className = "report-kpi";
+        const lbl = document.createElement("span");
+        lbl.className = "report-kpi-label";
+        lbl.textContent = k.label;
+        const val = document.createElement("span");
+        val.className = `report-kpi-num num-hero${k.cls ? ` ${k.cls}` : ""}`;
+        val.textContent = k.num;
+        card.appendChild(lbl);
+        card.appendChild(val);
+        if (k.sub) {
+          const sub = document.createElement("span");
+          sub.className = "report-kpi-sub num-hero";
+          sub.textContent = k.sub;
+          card.appendChild(sub);
+        }
+        kpiBox.appendChild(card);
+      }
+      kpiBox.hidden = false;
+    } else {
+      kpiBox.hidden = true;
+    }
+
+    const listEl = $("report-rows");
+    listEl.textContent = "";
+    if (!rows.length) {
+      const empty = document.createElement("div");
+      empty.className = "gap-empty";
+      empty.textContent = "暂无环节明细";
+      listEl.appendChild(empty);
+    } else {
+      for (const r of rows) {
+        const stRaw = String((r && r["状态"]) || "ok").toLowerCase();
+        const stCls = stRaw === "warn" ? "is-warn" : stRaw === "skip" ? "is-skip" : "is-ok";
+        const stageText = String((r && (r["环节"] || r.title || r.name)) || "步骤");
+        const resultText = String((r && (r["结果"] || r.result || r.message)) || "—");
+
+        const rowEl = document.createElement("div");
+        rowEl.className = `report-row ${stCls}`;
+        const dot = document.createElement("span");
+        dot.className = `report-dot ${stCls}`;
+        dot.setAttribute("aria-hidden", "true");
+        const stage = document.createElement("span");
+        stage.className = "report-stage";
+        stage.textContent = stageText;
+        const result = document.createElement("span");
+        result.className = "report-result num-hero";
+        result.textContent = resultText;
+        rowEl.appendChild(dot);
+        rowEl.appendChild(stage);
+        rowEl.appendChild(result);
+        listEl.appendChild(rowEl);
+      }
+    }
+
+    state.reportMarkdown = markdown || rows.map((r) => `- ${r["环节"] || ""}：${r["结果"] || ""}`).join("\n");
+    $("report-copy-hint").textContent = "";
+    $("report-copy-hint").className = "form-hint report-copy-hint";
+    $("report-mask").hidden = false;
+  }
+
   $("btn-report").addEventListener("click", async () => {
     const res = await api("/api/report");
     if (res && res.ok && res.report) {
-      const rows = (res.report.rows || []).slice(0, 40).map((r) => `• ${r.title || r.name || JSON.stringify(r)}`).join("\n");
-      showModal(`入库报告（${(res.report.rows || []).length} 条）`, rows || JSON.stringify(res.report, null, 2));
+      openReportModal(res.report, res.markdown || "");
+    } else {
+      showModal("入库报告", "本批次暂无入库报告。");
     }
+  });
+  $("btn-report-close").addEventListener("click", closeReportModal);
+  $("btn-report-copy").addEventListener("click", () => {
+    if (!state.reportMarkdown) return;
+    copyText(state.reportMarkdown, $("report-copy-hint"), "已复制 Markdown 报告");
+  });
+  $("report-mask").addEventListener("click", (e) => {
+    if (e.target === $("report-mask")) closeReportModal();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !$("report-mask").hidden) closeReportModal();
   });
   $("state-btn").addEventListener("click", () => {
     if (state.data && state.data.full_state) showModal("状态详情", state.data.full_state);

@@ -355,11 +355,100 @@ def test_last_run_new_parity():
     print("PASS test_last_run_new_parity")
 
 
+def test_post_sync_hook():
+    import config
+    import homepage_monitor as hm
+
+    assert config.normalize_homepage_monitor({})["post_sync_hook"] == ""
+    assert config.normalize_homepage_monitor({"post_sync_hook": "  demo.py  "})["post_sync_hook"] == "demo.py"
+
+    r_empty = hm._run_post_sync_hook({"post_sync_hook": ""})
+    assert r_empty["ran"] is False and r_empty["skipped"] is True and r_empty["ok"] is True
+
+    r_miss = hm._run_post_sync_hook({"post_sync_hook": os.path.join(tempfile.gettempdir(), "no_such_hook_xyz.py")})
+    assert r_miss["ran"] is False and r_miss["skipped"] is True and r_miss["ok"] is True
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out_file = os.path.join(tmp, "marker.txt")
+        ok_hook = os.path.join(tmp, "ok_hook.py")
+        with open(ok_hook, "w", encoding="utf-8") as f:
+            f.write(
+                "import os\n"
+                f"open(r'{out_file}', 'w', encoding='utf-8').write(os.environ.get('DYSYNC_SETTINGS_PATH', 'missing'))\n"
+            )
+        r_ok = hm._run_post_sync_hook({"post_sync_hook": ok_hook}, python_exe=sys.executable)
+        assert r_ok["ran"] is True and r_ok["ok"] is True and r_ok["exit"] == 0
+        assert os.path.isfile(out_file)
+
+        fail_hook = os.path.join(tmp, "fail_hook.py")
+        with open(fail_hook, "w", encoding="utf-8") as f:
+            f.write("raise SystemExit(7)\n")
+        r_fail = hm._run_post_sync_hook({"post_sync_hook": fail_hook}, python_exe=sys.executable)
+        assert r_fail["ran"] is True and r_fail["ok"] is False and r_fail["exit"] == 7
+    print("PASS test_post_sync_hook")
+
+
+def test_probe_optimizations():
+    import threading
+    import time
+    import homepage_monitor as hm
+
+    # 1. _earliest_to_timestamp 边界
+    assert hm._earliest_to_timestamp("") == 0
+    assert hm._earliest_to_timestamp("invalid") == 0
+    ts = hm._earliest_to_timestamp("2026/12/22")
+    assert ts > 0 and hm._earliest_to_timestamp("2026-12-22") == ts
+
+    # 2. _FAST_PROBE_SCRIPT 源码已含 Semaphore(6)、earliest_ts 过滤与 HP_PROBE_PROGRESS
+    assert "Semaphore(6)" in hm._FAST_PROBE_SCRIPT
+    assert "HP_PROBE_PROGRESS=" in hm._FAST_PROBE_SCRIPT
+    assert "earliest_ts" in hm._FAST_PROBE_SCRIPT
+
+    # 3. _fast_probe_targets 流式进度回调与秒级取消
+    with tempfile.TemporaryDirectory() as tmp:
+        cookie = os.path.join(tmp, "ck.txt")
+        open(cookie, "w", encoding="utf-8").write("fake=1")
+        targets = [{"id": "t1", "url": "https://www.douyin.com/user/SEC_UID_PLACEHOLDER_000001", "earliest_ts": ts}]
+
+        seen_prog = []
+        fake_ok = (
+            'import json\n'
+            'print("HP_PROBE_PROGRESS=1/1", flush=True)\n'
+            'print("HP_PROBE_JSON=" + json.dumps({"t1": {"probed": True, "unseen_count": 0}}), flush=True)\n'
+        )
+        res = hm._fast_probe_targets(
+            targets, tmp, sys.executable, cookie,
+            on_progress=seen_prog.append,
+            script_override=fake_ok,
+        )
+        assert res.get("t1", {}).get("probed") is True
+        assert any("1/1" in m for m in seen_prog), f"missing progress callback: {seen_prog}"
+
+        cancel = threading.Event()
+        fake_slow = "import time\ntime.sleep(15)\n"
+        def _stop_soon():
+            time.sleep(0.4)
+            cancel.set()
+        threading.Thread(target=_stop_soon, daemon=True).start()
+        t0 = time.monotonic()
+        res_cancel = hm._fast_probe_targets(
+            targets, tmp, sys.executable, cookie,
+            cancel=cancel,
+            script_override=fake_slow,
+        )
+        dt_cancel = time.monotonic() - t0
+        assert res_cancel == {}
+        assert dt_cancel < 4.0, f"cancel took too long: {dt_cancel:.2f}s"
+    print("PASS test_probe_optimizations")
+
+
 if __name__ == "__main__":
     test_cross_process_lock()
     test_config_roundtrip()
     test_atomic_restore_and_exit_code()
     test_schedule_and_hidden_spawn()
     test_last_run_new_parity()
+    test_post_sync_hook()
+    test_probe_optimizations()
     test_web_api_endpoints()
     print("ALL HOMEPAGE MONITOR TESTS PASSED")

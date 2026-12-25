@@ -625,7 +625,7 @@ class DouyinWebController:
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
 
-    def start_sync(self, dest, frm, to, confirm_empty=False):
+    def start_sync(self, dest, frm, to, confirm_empty=False, incremental=False):
         dest = str(dest or "").strip()
         ok, f_val, t_val, err = engine.parse_range(str(frm or "").strip(), str(to or "").strip())
         with self.lock:
@@ -639,7 +639,9 @@ class DouyinWebController:
             return {"ok": False, "error": err}
         pre = self._preflight_cached(f_val, t_val)
         if pre.get("ok") and int(pre.get("in_range") or 0) == 0 and not confirm_empty:
-            return {"ok": False, "needs_confirm": True, "error": "所选作品发布日期范围内 0 条，仍要全量扫描吗？"}
+            msg = ("所选作品发布日期范围内 0 条，仍要快速增量拉取新收藏吗？"
+                   if incremental else "所选作品发布日期范围内 0 条，仍要全量扫描吗？")
+            return {"ok": False, "needs_confirm": True, "error": msg}
 
         with self.lock:
             self.dest, self.frm, self.to = dest, f_val, t_val
@@ -659,12 +661,15 @@ class DouyinWebController:
             self.set_state("校验账号与项目…", "muted")
         _save_prefs(dest=dest, frm=f_val, to=t_val)
 
+        inc_flag = bool(incremental)
+
         def work():
             r = engine.safe_call(
                 engine.sync, dest, f_val, t_val,
                 on_event=self._on_event,
                 on_progress=lambda m: self._set_prog_text(m),
                 cancel=self.cancel,
+                incremental=inc_flag,
             )
             self._finish(r, mode="sync")
 
@@ -1060,7 +1065,8 @@ class _Handler(BaseHTTPRequestHandler):
                 rep = self.controller.report
                 if not rep and self.controller.last_batch:
                     rep = kbreport.load(self.controller.last_batch) or {}
-                self._send_json(200, {"ok": bool(rep), "report": rep or {}})
+                md = kbreport.render_md(rep) if rep else ""
+                self._send_json(200, {"ok": bool(rep), "report": rep or {}, "markdown": md})
             elif path == "/api/settings/status":
                 self._send_json(200, self.controller.settings_load())
             elif path == "/api/homepage/state":
@@ -1083,7 +1089,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, self.controller.check_range(data.get("frm"), data.get("to")))
         elif path == "/api/sync":
             self._send_json(200, self.controller.start_sync(
-                data.get("dest"), data.get("frm"), data.get("to"), bool(data.get("confirm_empty"))))
+                data.get("dest"), data.get("frm"), data.get("to"),
+                bool(data.get("confirm_empty")), bool(data.get("incremental"))))
         elif path == "/api/export":
             self._send_json(200, self.controller.start_export(
                 data.get("dest"), data.get("frm"), data.get("to")))

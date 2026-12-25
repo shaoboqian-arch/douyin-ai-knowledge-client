@@ -70,13 +70,14 @@ TOOLS = [
     },
     {
         "name": "dy_sync",
-        "description": "完整整理：采集收藏（每条收藏约 1 秒）→ 对比新增 → 重建 Excel/CSV 与 Obsidian 知识库 → 体检 → 写出一批交付。账号不符或无法核对会中止且不重建。",
+        "description": "整理收藏：支持快速增量（incremental=true，遇已存连续 2 页即停约 5~10 秒，推荐日常使用）或全仓同步（incremental=false，全量扫描并清理取消收藏）→ 对比新增 → 重建 Excel/CSV 与 Obsidian 知识库 → 体检 → 写出一批交付。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "dest": {"type": "string", "description": "交付目录绝对路径"},
                 "from": {"type": "string", "description": "起始日期 YYYY-MM-DD；留空表示不限"},
                 "to": {"type": "string", "description": "结束日期 YYYY-MM-DD；留空表示不限"},
+                "incremental": {"type": "boolean", "description": "true = 快速增量，遇已存连续 2 页即停约 5~10 秒，推荐日常使用；false = 全仓同步（默认）"},
                 "project_dir": {"type": "string", "description": "可选：项目目录绝对路径"},
             },
             "required": ["dest"],
@@ -156,7 +157,8 @@ def _call_tool(name, args):
         if not args.get("dest"):
             return _text({"ok": False, "error": "缺少 dest"}, True)
         r = engine.safe_call(engine.sync, args.get("dest"), args.get("from", ""),
-                             args.get("to", ""), None, None, None, proj)
+                             args.get("to", ""), None, None, None, proj,
+                             True, bool(args.get("incremental", False)))
         return _text(r, not r.get("ok", False))
     if name == "dy_retry":
         r = engine.safe_call(engine.retry, args.get("batch_path"))
