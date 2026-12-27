@@ -3,6 +3,7 @@
 
 用法：
     python tests/verify_public_safe.py
+    python tests/verify_public_safe.py --ci   # CI 干净克隆：跳过依赖本机未入库文件的两项
 
 检查项（任一 FAIL 退出码 1）：
   1. 本机敏感词名单        tests/public_safe.local.txt（不进 Git）；缺文件或为空则不通过
@@ -240,19 +241,33 @@ def scan_public_copy(version):
     return problems
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    ci_mode = "--ci" in argv
+    unknown = [a for a in argv if a != "--ci"]
+    if unknown:
+        print("用法：python tests/verify_public_safe.py [--ci]")
+        return 2
     files = tracked_files()
-    local_secrets = load_local_secrets()
-    if local_secrets is None:
-        check("已配置本机敏感词名单", False, f"缺少 {LOCAL_LIST}（可复制 tests/public_safe.local.example.txt）")
-    elif not local_secrets:
-        check("已配置本机敏感词名单", False, f"{LOCAL_LIST} 是空的，请写入要拦截的字面量")
+    if ci_mode:
+        # 干净克隆里没有未入库的本机名单，也没有本地 dist 成品包：
+        # 这两处跳过，其余全部按本机模式同样严格校验。
+        local_secrets = None
+        print("SKIP 已配置本机敏感词名单  （--ci：干净克隆没有未入库的 "
+              f"{LOCAL_LIST}，跳过名单配置与名单字面量两项）", flush=True)
     else:
-        check("已配置本机敏感词名单", True, f"{len(local_secrets)} 条（名单本身不进 Git）")
+        local_secrets = load_local_secrets()
+        if local_secrets is None:
+            check("已配置本机敏感词名单", False, f"缺少 {LOCAL_LIST}（可复制 tests/public_safe.local.example.txt）")
+        elif not local_secrets:
+            check("已配置本机敏感词名单", False, f"{LOCAL_LIST} 是空的，请写入要拦截的字面量")
+        else:
+            check("已配置本机敏感词名单", True, f"{len(local_secrets)} 条（名单本身不进 Git）")
 
     hard, mail, path, phone = scan_patterns(local_secrets)
 
-    check("仓库里没有本机名单中的字面量", not hard, f"{len(hard)} 处 · {hard[:3]}")
+    if not ci_mode:
+        check("仓库里没有本机名单中的字面量", not hard, f"{len(hard)} 处 · {hard[:3]}")
     check("没有非白名单邮箱", not mail, f"{len(mail)} 处 · {mail[:3]}")
     check("没有带真实用户名的绝对路径", not path, f"{len(path)} 处 · {path[:3]}")
     check("没有手机号", not phone, f"{len(phone)} 处 · {phone[:3]}")
@@ -286,9 +301,13 @@ def main():
     check("所有标签都在当前历史内", not orphan, f"孤儿 tag {orphan}" if orphan else "")
 
     ver = current_version()
-    art, scanned = scan_artifacts(local_secrets, ver)
-    check("安装包与便携版没有夹带本机信息", not art,
-          f"扫描 {scanned} 处 · {art[:3]}")
+    if ci_mode:
+        print("SKIP 安装包与便携版没有夹带本机信息  （--ci：干净克隆不携带本地 dist 成品包，"
+              "跳过本机成品扫描）", flush=True)
+    else:
+        art, scanned = scan_artifacts(local_secrets, ver)
+        check("安装包与便携版没有夹带本机信息", not art,
+              f"扫描 {scanned} 处 · {art[:3]}")
     copy = scan_public_copy(ver)
     check("对外材料版本与动作名一致", not copy, f"{len(copy)} 处 · {copy[:3]}")
 

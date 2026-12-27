@@ -245,7 +245,8 @@ def build(rows, batch_dir, frm="", to="", transcripts_dir="", concepts_map=None,
             tp = os.path.join(transcripts_dir, f"{wid}.txt")
             if os.path.isfile(tp):
                 try:
-                    transcript = open(tp, encoding="utf-8", errors="replace").read()
+                    with open(tp, encoding="utf-8", errors="replace") as f:
+                        transcript = f.read()
                 except OSError:
                     transcript = ""
 
@@ -515,7 +516,8 @@ _H_PENDING = __import__("re").compile(r"^### 待判定（(\d+)）$")
 def read_report(batch_dir):
     """读回《导出报告》的结构化内容，供复检使用。"""
     path = os.path.join(batch_dir, REPORT_NAME)
-    text = open(path, encoding="utf-8").read()
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
     meta = {}
     for line in text.splitlines():
         for key in ("生成时间", "发布时间范围", "本批条目"):

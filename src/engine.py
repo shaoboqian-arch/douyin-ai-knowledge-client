@@ -370,7 +370,8 @@ def preflight(frm="", to="", project_dir=None):
         ttext = ""
         if wid and os.path.isfile(tp):
             try:
-                ttext = open(tp, encoding="utf-8", errors="replace").read()
+                with open(tp, encoding="utf-8", errors="replace") as f:
+                    ttext = f.read()
             except OSError:
                 ttext = ""
         if a in ("是", "否"):

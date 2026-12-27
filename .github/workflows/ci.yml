@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 离线单元测试（0 ResourceWarning）
+        run: python -W error::ResourceWarning -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: 公开仓净化门禁（CI 模式）
+        run: python tests/verify_public_safe.py --ci

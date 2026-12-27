@@ -212,7 +212,8 @@ def detect_kb_dir(project_dir):
         if not os.path.isfile(path):
             continue
         try:
-            text = open(path, encoding="utf-8", errors="replace").read()
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read()
         except OSError:
             continue
         m = re.search(r'KB\s*=\s*Path\(r"([^"]+)"\)', text)

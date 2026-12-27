@@ -166,5 +166,126 @@ class TestHookInstaller(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(root, "scripts", "install_git_hooks.py")))
 
 
+class TestMainModes(unittest.TestCase):
+    """默认模式（本机）与 --ci 模式（干净克隆）的入口行为。"""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = self._tmp.name
+        self._old_root = gate.ROOT
+        self._old_list = gate.LOCAL_LIST_PATH
+        self._old_git = gate.git
+        self._old_tracked = gate.tracked_files
+        gate.ROOT = self.root
+        gate.LOCAL_LIST_PATH = os.path.join(self.root, "tests", "public_safe.local.txt")
+        gate.results = []
+        self.files = ["README.md", "dist/README.md", "build/README.template.md",
+                      "src/installer.py", "build/build.py", "docs/工程说明.md",
+                      "src/common.py"]
+        gate.tracked_files = lambda: list(self.files)
+        gate.git = lambda *args: (
+            "abc1234 test@users.noreply.github.com test@users.noreply.github.com"
+            if args and args[0] == "log" else ""
+        )
+        self.put("src/common.py", f'VERSION = "{VERSION}"\n')
+        self.put_docs()
+
+    def tearDown(self):
+        gate.ROOT = self._old_root
+        gate.LOCAL_LIST_PATH = self._old_list
+        gate.git = self._old_git
+        gate.tracked_files = self._old_tracked
+        gate.results = []
+        self._tmp.cleanup()
+
+    def put(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def put_docs(self):
+        self.put("README.md", f"![Version](https://img.shields.io/badge/version-V{VERSION}-blue.svg)\n"
+                              f"下载 {APP}-Setup-V{VERSION}.exe\n")
+        self.put("dist/README.md", f"# {APP} V{VERSION}\n\ndy_report\n")
+        self.put("build/README.template.md", "V{VERSION}\n\ndy_report\n")
+        self.put("src/installer.py", "# 合成\n")
+        self.put("build/build.py", "dy_report\n《导出报告.md》\n每条收藏约 1 秒\n")
+        self.put("docs/工程说明.md", f"# {APP} · V{VERSION}\n\n15/15 PASS\n")
+
+    def put_local_list(self, terms=("synthetic-local-term",)):
+        self.put("tests/public_safe.local.txt", "\n".join(terms) + "\n")
+
+    def put_artifacts(self):
+        with open(os.path.join(self.root, "dist", f"{APP}-Setup-V{VERSION}.exe"), "wb") as f:
+            f.write(b"MZ clean setup")
+        with zipfile.ZipFile(os.path.join(self.root, "dist", f"{APP}-V{VERSION}-便携版.zip"), "w") as z:
+            for name, data in allowed_entries().items():
+                z.writestr(name, data)
+
+    def run_main(self, argv):
+        import contextlib
+        import io
+        gate.results = []
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = gate.main(argv)
+        return rc, buf.getvalue()
+
+    def test_default_mode_passes_all_eleven_checks(self):
+        self.put_local_list()
+        self.put_artifacts()
+        rc, out = self.run_main([])
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(gate.results), 11, out)
+        self.assertTrue(all(ok for _n, ok in gate.results), out)
+        self.assertIn("合计 11 项 · 失败 0", out)
+
+    def test_default_mode_fails_without_local_list(self):
+        self.put_artifacts()
+        rc, out = self.run_main([])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL 已配置本机敏感词名单", out)
+
+    def test_default_mode_fails_without_artifacts(self):
+        self.put_local_list()
+        rc, out = self.run_main([])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL 安装包与便携版没有夹带本机信息", out)
+
+    def test_ci_mode_passes_without_local_list_and_artifacts(self):
+        rc, out = self.run_main(["--ci"])
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("FAIL", out)
+        self.assertEqual(len(gate.results), 8, out)
+        self.assertEqual(out.count("SKIP"), 2, out)
+        for name in ("没有非白名单邮箱", "没有带真实用户名的绝对路径", "没有手机号",
+                     "构建产物与验证输出未被跟踪", "本机敏感词名单未被跟踪",
+                     "所有提交作者都是 GitHub noreply", "所有标签都在当前历史内",
+                     "对外材料版本与动作名一致"):
+            self.assertTrue(any(n == name and ok for n, ok in gate.results), name)
+
+    def test_ci_mode_still_blocks_private_content(self):
+        self.put("notes.md", "mail someone@" + "corp.example.net\n" + fake_user_path() + "\n"
+                 + "tel 1" + "3" + "800138000\n")
+        self.files.append("notes.md")
+        rc, out = self.run_main(["--ci"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL 没有非白名单邮箱", out)
+        self.assertIn("FAIL 没有带真实用户名的绝对路径", out)
+        self.assertIn("FAIL 没有手机号", out)
+
+    def test_ci_mode_blocks_stale_public_copy(self):
+        self.put("dist/README.md", f"# {APP} V9.9.8\n\ndy_report\n")
+        rc, out = self.run_main(["--ci"])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("FAIL 对外材料版本与动作名一致", out)
+
+    def test_unknown_flag_is_usage_error(self):
+        rc, out = self.run_main(["--bogus"])
+        self.assertEqual(rc, 2, out)
+        self.assertIn("用法", out)
+
+
 if __name__ == "__main__":
     unittest.main()
