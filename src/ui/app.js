@@ -42,6 +42,14 @@
     return resp.json();
   }
 
+  function hideSurface(el) {
+    if (!el) return;
+    if (document.activeElement && el.contains(document.activeElement)) {
+      try { document.activeElement.blur(); } catch (_) {}
+    }
+    el.hidden = true;
+  }
+
   function showModal(title, body, onConfirm) {
     $("modal-title").textContent = title || "详情";
     $("modal-body").textContent = body || "";
@@ -66,10 +74,11 @@
 
   function switchView(name) {
     state.view = name;
-    $("view-main").hidden = name !== "main";
-    $("view-homepage").hidden = name !== "homepage";
-    $("view-settings").hidden = name !== "settings";
-    $("calendar-pop").hidden = true;
+    for (const [id, key] of [["view-main", "main"], ["view-homepage", "homepage"], ["view-settings", "settings"]]) {
+      if (key === name) $(id).hidden = false;
+      else hideSurface($(id));
+    }
+    hideSurface($("calendar-pop"));
 
     const isFav = name === "main";
     const isHp = name === "homepage";
@@ -528,7 +537,7 @@
       b.textContent = String(c.d.getDate());
       b.addEventListener("click", () => {
         if (state.calTarget) { $(state.calTarget).value = iso; scheduleRangeCheck(); }
-        $("calendar-pop").hidden = true;
+        hideSurface($("calendar-pop"));
       });
       grid.appendChild(b);
     }
@@ -536,7 +545,7 @@
 
   function openCalendar(targetId, anchor) {
     const pop = $("calendar-pop");
-    if (!pop.hidden && state.calTarget === targetId) { pop.hidden = true; return; }
+    if (!pop.hidden && state.calTarget === targetId) { hideSurface(pop); return; }
     state.calTarget = targetId;
     const val = $(targetId).value.trim();
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(val);
@@ -565,11 +574,11 @@
   });
   $("btn-min").addEventListener("click", () => postHost({ type: "minimize" }));
   $("btn-close").addEventListener("click", () => postHost({ type: "request-close" }));
-  $("modal-cancel").addEventListener("click", () => { $("modal-mask").hidden = true; state.modalConfirmCb = null; });
+  $("modal-cancel").addEventListener("click", () => { hideSurface($("modal-mask")); state.modalConfirmCb = null; });
   $("modal-ok").addEventListener("click", () => {
     const cb = state.modalConfirmCb;
     state.modalConfirmCb = null;
-    $("modal-mask").hidden = true;
+    hideSurface($("modal-mask"));
     if (cb) cb();
   });
 
@@ -632,7 +641,7 @@
   });
   $("btn-open").addEventListener("click", () => api("/api/open-folder", {}));
   function closeReportModal() {
-    $("report-mask").hidden = true;
+    hideSurface($("report-mask"));
     $("report-copy-hint").textContent = "";
     $("report-copy-hint").className = "form-hint report-copy-hint";
   }
@@ -790,7 +799,7 @@
     $("gaps-tr-status").textContent = res.tr_status || "";
     $("gaps-mask").hidden = false;
   });
-  $("btn-gaps-close").addEventListener("click", () => { $("gaps-mask").hidden = true; });
+  $("btn-gaps-close").addEventListener("click", () => { hideSurface($("gaps-mask")); });
   $("btn-gaps-ai").addEventListener("click", () => copyText((state.gapsCache && state.gapsCache.ai_prompt) || "", $("gaps-tr-status"), "已复制 AI 补齐指令"));
   $("btn-gaps-copy").addEventListener("click", () => copyText((state.gapsCache && state.gapsCache.text) || "", $("gaps-tr-status"), "已复制待加工清单"));
   $("btn-gaps-work").addEventListener("click", () => api("/api/open-work", {}));
@@ -894,11 +903,11 @@
     const p = await pickFolder("选择主页日更输出目录", $("hp-f-dest").value.trim());
     if (p) $("hp-f-dest").value = p;
   });
-  $("btn-hp-modal-cancel").addEventListener("click", () => { $("hp-modal-mask").hidden = true; });
+  $("btn-hp-modal-cancel").addEventListener("click", () => { hideSurface($("hp-modal-mask")); });
   $("btn-hp-del").addEventListener("click", async () => {
     if (!state.editingTargetId) return;
     await api("/api/homepage/target/delete", { id: state.editingTargetId });
-    $("hp-modal-mask").hidden = true;
+    hideSurface($("hp-modal-mask"));
     pollOnce();
   });
   $("btn-hp-modal-save").addEventListener("click", async () => {
@@ -917,7 +926,7 @@
       $("hp-modal-err").hidden = false;
       return;
     }
-    $("hp-modal-mask").hidden = true;
+    hideSurface($("hp-modal-mask"));
     pollOnce();
   });
 
@@ -936,24 +945,24 @@
   });
   $("cal-clear").addEventListener("click", () => {
     if (state.calTarget) { $(state.calTarget).value = ""; scheduleRangeCheck(); }
-    $("calendar-pop").hidden = true;
+    hideSurface($("calendar-pop"));
   });
   $("cal-today").addEventListener("click", () => {
     const d = new Date();
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     if (state.calTarget) { $(state.calTarget).value = iso; scheduleRangeCheck(); }
-    $("calendar-pop").hidden = true;
+    hideSurface($("calendar-pop"));
   });
   document.addEventListener("click", (e) => {
     const pop = $("calendar-pop");
-    if (!pop.hidden && !pop.contains(e.target) && !e.target.closest(".cal-trigger")) pop.hidden = true;
+    if (!pop.hidden && !pop.contains(e.target) && !e.target.closest(".cal-trigger")) hideSurface(pop);
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (!$("hp-modal-mask").hidden) $("hp-modal-mask").hidden = true;
-      else if (!$("modal-mask").hidden) $("modal-mask").hidden = true;
-      else if (!$("gaps-mask").hidden) $("gaps-mask").hidden = true;
-      else if (!$("calendar-pop").hidden) $("calendar-pop").hidden = true;
+      if (!$("hp-modal-mask").hidden) hideSurface($("hp-modal-mask"));
+      else if (!$("modal-mask").hidden) hideSurface($("modal-mask"));
+      else if (!$("gaps-mask").hidden) hideSurface($("gaps-mask"));
+      else if (!$("calendar-pop").hidden) hideSurface($("calendar-pop"));
       else if (state.view === "settings") switchView("main");
     }
   });

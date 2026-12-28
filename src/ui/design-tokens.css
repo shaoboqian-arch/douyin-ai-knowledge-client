@@ -1,10 +1,10 @@
 @charset "UTF-8";
 /* ==========================================================================
  * design-tokens.css · 三个监控仪共用设计 Token（唯一一份）
- * 规范来源：《用量统计面板 · 设计语言拆解》v3.1 · build.5 复核版 → 第 11 节附录 A
- *           （本文件与该附录中的 CSS 代码块逐字一致）
+ * 规范来源：《用量统计面板 · 设计语言拆解》v3.3 · build.7 复核版（2026-12-27）→ 附录 A & 第 1/12/13 节
+ *           （核心附录 A Token 逐字保留，增补第 1 节任务流辅助状态色与 build.7 焦点收敛规则）
  * 公式真源：Duoasa/QuotaView v0.9.9-build.4（3026498），
- *           已用 v0.9.9-build.5（0652e51）与 main（356f8d4）复核，公式未变。
+ *           已复核至 v0.9.9-build.7（b18e8738）与 main（84ba797），核心视觉公式未变。
  * 适用：余量监控仪、后台监控仪、合并监控仪（Windows WebView2）。
  * 用法：在各产物样式最前面引入本文件，然后只引用变量与共用类；
  *       不要在产物里另写一套卡片底色、进度条高度或外壳渐变。
@@ -40,6 +40,11 @@
   --quota-warn: #ffcc00;
   --quota-crit: #ff453a;
   --quota-none: rgba(255, 255, 255, 0.34);
+
+  /* —— 任务流辅助状态色（第 1 节；build.6 完成色更新为 #57D98F） —— */
+  --task-pending: #ff8f1f;
+  --task-done: #57d98f;
+  --task-fail: #f26e6b;
 
   /* —— 图表单色 5 档（空格 + 4 级柱/热力格） —— */
   --chart-0: rgba(255, 255, 255, 0.09);
@@ -162,6 +167,21 @@
 .quota-bar .fill.is-crit { background: var(--quota-crit); }
 .quota-bar .fill.is-none { background: var(--quota-none); }
 .quota-bar .rest { background: var(--fill-track); }
+
+/* —— 键盘焦点可见性（build.7 焦点收敛：鼠标点击不留焦点环，键盘导航清晰可见） —— */
+button:focus:not(:focus-visible),
+[role="tab"]:focus:not(:focus-visible),
+[tabindex]:focus:not(:focus-visible) {
+  outline: none;
+}
+button:focus-visible,
+[role="tab"]:focus-visible,
+[tabindex]:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 1.5px solid rgba(255, 255, 255, 0.52);
+  outline-offset: 2px;
+}
 
 /* —— 减少动态效果：关闭过渡与动画 —— */
 @media (prefers-reduced-motion: reduce) {

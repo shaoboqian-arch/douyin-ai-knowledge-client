@@ -110,7 +110,7 @@ def _make_project(base: str, with_baseline: bool) -> str:
 
 
 def main():
-    assert common.VERSION == "0.2.6", f"expected VERSION 0.2.6, got {common.VERSION}"
+    assert common.VERSION == "0.2.7", f"expected VERSION 0.2.7, got {common.VERSION}"
     tmp = tempfile.mkdtemp(prefix="dy_inc_test_")
     old_cfg_env = os.environ.get("DYSYNC_CONFIG")
     old_prefs_env = os.environ.get("DYSYNC_PREFS")

@@ -6,7 +6,7 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.2.6-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.2.7-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![GUI](https://img.shields.io/badge/GUI-WebView2%20%2B%20Tkinter-19c8b9.svg)
@@ -27,6 +27,14 @@
 
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
+
+## V0.2.7 本版变更
+
+同步最新设计语言规范（《用量统计面板 · 设计语言拆解》`v3.3 · build.7` / 《高维 UI 设计体系》`v2.7.3`）：
+
+- **任务流辅助状态色**：`design-tokens.css` 增补 `--task-pending` / `--task-done: #57d98f` / `--task-fail`，`.phase-pill.is-done` 切至新版完成绿
+- **键盘焦点收敛与清理**：统一 `:focus-visible` 轮廓（鼠标点击不留焦点环），并新增 `hideSurface()` 在关闭弹窗、日历、入库报告、待加工清单、主页日更弹窗及切页时清理残留焦点
+- **圆角尺度对齐**：`.brand-icon` `7px → 8px`（字色统一 `var(--text-1)`）、`.gap-item` `9px → 10px`、`.report-kpi` `11px → 10px`
 
 ## V0.2.6 本版变更
 
@@ -265,12 +273,12 @@ export-<范围>-<时间戳>/
 
 ## 下载安装
 
-当前版本 **V0.2.6**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.2.7**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.2.6.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.2.6-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.2.7.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.2.7-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 
