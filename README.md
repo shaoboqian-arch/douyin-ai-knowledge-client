@@ -6,7 +6,7 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.2.7-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.2.8-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![GUI](https://img.shields.io/badge/GUI-WebView2%20%2B%20Tkinter-19c8b9.svg)
@@ -27,6 +27,13 @@
 
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
+
+## V0.2.8 本版变更
+
+修复设置页展开「高级 · MCP 接入」时的垂直截断问题：
+
+- **滚动容器约束**：`.shell` 收敛为 `height: 100vh; overflow: hidden;`，`.view` 增加 `flex: 0 1 auto; min-height: 0; overflow-y: auto;` 与 `.view[hidden] { display: none; }`，主视图仍自适应收缩，设置页超长平滑滚动不裁切
+- **展开体验与回归门禁**：`syncHeight()` 软上限 `760 → 860`，展开 MCP 时自动滚动至设置页底部确保代码框与按钮立即可见，`verify_web_ui.py` 新增滚动容器 CSS 回归断言
 
 ## V0.2.7 本版变更
 
@@ -273,12 +280,12 @@ export-<范围>-<时间戳>/
 
 ## 下载安装
 
-当前版本 **V0.2.7**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.2.8**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.2.7.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.2.7-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.2.8.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.2.8-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 

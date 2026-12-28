@@ -64,7 +64,7 @@
       const active = document.querySelector(".view:not([hidden])");
       if (!active) return;
       const h = Math.ceil(48 + active.scrollHeight + 22);
-      const clamped = Math.max(296, Math.min(h, 760));
+      const clamped = Math.max(296, Math.min(h, 860));
       if (force || Math.abs(clamped - state.lastHeight) > 4) {
         state.lastHeight = clamped;
         postHost({ type: "resize", width: 760, height: clamped, minWidth: 700, minHeight: 296 });
@@ -75,8 +75,13 @@
   function switchView(name) {
     state.view = name;
     for (const [id, key] of [["view-main", "main"], ["view-homepage", "homepage"], ["view-settings", "settings"]]) {
-      if (key === name) $(id).hidden = false;
-      else hideSurface($(id));
+      if (key === name) {
+        const el = $(id);
+        el.hidden = false;
+        el.scrollTop = 0;
+      } else {
+        hideSurface($(id));
+      }
     }
     hideSurface($("calendar-pop"));
 
@@ -843,6 +848,12 @@
     $("set-mcp-body").hidden = !state.mcpOpen;
     $("btn-mcp-toggle").textContent = state.mcpOpen ? "收起" : "展开";
     syncHeight(true);
+    if (state.mcpOpen) {
+      requestAnimationFrame(() => {
+        const v = $("view-settings");
+        if (v) v.scrollTop = v.scrollHeight;
+      });
+    }
   });
   $("btn-mcp-copy").addEventListener("click", () => copyText($("set-mcp-frag").textContent || "", $("set-state"), "已复制配置片段"));
   $("btn-mcp-write").addEventListener("click", async () => {

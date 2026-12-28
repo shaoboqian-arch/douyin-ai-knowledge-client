@@ -19,6 +19,11 @@ def main():
         assert os.path.isfile(os.path.join(ROOT, "src", "ui", f)), f"ui/{f} missing"
     for f in ("asta-sans-400.woff2", "asta-sans-500.woff2", "asta-sans-600.woff2"):
         assert os.path.isfile(os.path.join(ROOT, "src", "ui", "fonts", f)), f"fonts/{f} missing"
+    with open(os.path.join(ROOT, "src", "ui", "app.css"), "r", encoding="utf-8") as cf:
+        app_css = cf.read()
+    assert "height: 100vh;" in app_css, ".shell must bound height to 100vh for overflow scrolling"
+    assert "overflow-y: auto;" in app_css and "min-height: 0;" in app_css, ".view must scroll cleanly when content exceeds viewport"
+    assert ".view[hidden]" in app_css, ".view[hidden] must force display: none"
 
     srv, port, tok, _ctrl = web_ui.create_server()
     t = threading.Thread(target=srv.serve_forever, daemon=True)

@@ -46,7 +46,8 @@ button, input, select { font: inherit; color: inherit; }
 .shell {
   position: relative;
   width: 100%;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   padding: 0 20px 16px;
@@ -152,6 +153,16 @@ button, input, select { font: inherit; color: inherit; }
   display: flex;
   flex-direction: column;
   gap: 10px;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  margin-right: -4px;
+  padding-bottom: 4px;
+}
+.view[hidden] {
+  display: none;
 }
 
 .page-toolbar {
