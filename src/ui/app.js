@@ -22,6 +22,10 @@
     mcpOpen: false,
     editingTargetId: "",
     reportMarkdown: "",
+    catTab: "all",
+    expandedAiCats: new Set(),
+    lastCatSig: "",
+    lastHpSig: "",
   };
 
   function postHost(msg) {
@@ -199,17 +203,24 @@
         const row = stats[g] || { total: 0, ok: 0, gap: 0 };
         $(`kpi-${g}-total`).textContent = fmt(row.total);
         $(`kpi-${g}-ok`).textContent = fmt(row.ok);
+        const gapNum = Number(row.gap || 0);
+        const gw = $(`kpi-${g}-gap-wrap`);
+        if (gw) gw.hidden = gapNum <= 0;
         const ge = $(`kpi-${g}-gap`);
-        ge.textContent = fmt(row.gap);
-        ge.classList.toggle("tone-err", Number(row.gap || 0) > 0);
+        ge.textContent = fmt(gapNum);
+        ge.classList.toggle("tone-err", gapNum > 0);
       }
 
+      const list = d.gaps || [];
+      const gapWrap = $("gap-wrap");
+      const gapHead = $("gap-head");
       const gt = $("gap-title");
       gt.textContent = d.gap_heading || `待加工 ${d.gap_count || 0}`;
       gt.classList.toggle("tone-err", Number(d.gap_count || 0) > 0);
-      const list = d.gaps || [];
       $("btn-patch").hidden = list.length === 0;
       if (list.length > 0) {
+        gapWrap.hidden = false;
+        gapHead.hidden = false;
         $("gap-empty").hidden = true;
         const gl = $("gap-list");
         gl.hidden = false;
@@ -229,13 +240,23 @@
           b.addEventListener("click", () => showModal("条目详情", it.full || it.title));
           gl.appendChild(b);
         }
-      } else {
+      } else if (d.busy) {
+        gapWrap.hidden = false;
+        gapHead.hidden = true;
         $("gap-list").hidden = true;
         const ge = $("gap-empty");
         ge.hidden = false;
-        ge.textContent = d.busy ? "整理进行中，完成后更新待加工清单" : "全部条目已就绪，无待加工项";
-        ge.classList.toggle("tone-ok", !d.busy);
+        ge.textContent = "整理进行中，完成后更新待加工清单";
+        ge.classList.toggle("tone-ok", false);
+      } else {
+        gapWrap.hidden = true;
+        gapHead.hidden = true;
+        $("gap-list").hidden = true;
+        $("gap-empty").hidden = true;
       }
+
+      renderCategoryDist(d.category_tree || null);
+
       const hb = $("hint-banner");
       hb.hidden = !d.hint_text;
       hb.textContent = d.hint_text || "";
@@ -268,6 +289,199 @@
     renderHomepage(hp);
 
     if (state.view === "main" || state.view === "homepage") syncHeight(false);
+  }
+
+  function pctText(part, total) {
+    if (!total || total <= 0) return "0%";
+    const p = (part / total) * 100;
+    return p > 0 && p < 1 ? "<1%" : `${Math.round(p)}%`;
+  }
+
+  function renderCategoryDist(tree) {
+    const sec = $("cat-dist-section");
+    if (!sec) return;
+    const aiNode = (tree && tree.ai) || { total: 0, groups: [] };
+    const otherNode = (tree && tree.other) || { total: 0, subs: [] };
+    const pending = Number((tree && tree.pending) || 0);
+    const aiTotal = Number(aiNode.total || 0);
+    const otherTotal = Number(otherNode.total || 0);
+    const grandTotal = aiTotal + otherTotal + pending;
+    const aiGroups = Array.isArray(aiNode.groups) ? aiNode.groups : [];
+    const otherSubs = Array.isArray(otherNode.subs) ? otherNode.subs : [];
+
+    if (!tree || grandTotal <= 0 || (!aiGroups.length && !otherSubs.length)) {
+      sec.hidden = true;
+      state.lastCatSig = "";
+      return;
+    }
+    sec.hidden = false;
+
+    const expandedKey = Array.from(state.expandedAiCats).sort().join("|");
+    const sig = `${state.catTab}::${expandedKey}::${JSON.stringify(tree)}`;
+    if (sig === state.lastCatSig) return;
+    state.lastCatSig = sig;
+
+    const metaParts = [`AI ${fmt(aiTotal)}`, `其他 ${fmt(otherTotal)}`];
+    if (pending > 0) metaParts.push(`待分类 ${fmt(pending)}`);
+    $("cat-total-badge").textContent = metaParts.join(" · ");
+
+    document.querySelectorAll("#cat-tabs .cat-tab").forEach((btn) => {
+      const active = btn.dataset.catTab === state.catTab;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+
+    const body = $("cat-body");
+    body.textContent = "";
+
+    const showAi = (state.catTab === "all" || state.catTab === "ai") && aiGroups.length > 0;
+    const showOther = (state.catTab === "all" || state.catTab === "other") && otherSubs.length > 0;
+
+    if (showAi) {
+      const group = document.createElement("div");
+      group.className = "cat-group";
+      const head = document.createElement("div");
+      head.className = "cat-group-head";
+      const lbl = document.createElement("span");
+      lbl.className = "cat-group-label is-ai";
+      lbl.textContent = `AI 笔记 · ${fmt(aiTotal)} 条`;
+      const sub = document.createElement("span");
+      sub.className = "cat-group-sub num-hero";
+      sub.textContent = `占全库 ${pctText(aiTotal, grandTotal)} · 点击大类展开子类`;
+      head.appendChild(lbl);
+      head.appendChild(sub);
+      group.appendChild(head);
+
+      const grid = document.createElement("div");
+      grid.className = "cat-grid";
+      const maxAi = Math.max(1, ...aiGroups.map((g) => Number(g.count || 0)));
+      for (const g of aiGroups) {
+        const subs = Array.isArray(g.subs) ? g.subs : [];
+        const expandable = subs.length > 0;
+        const expanded = expandable && state.expandedAiCats.has(g.name);
+        const wrap = document.createElement("div");
+        wrap.className = "cat-row-wrap" + (expanded ? " is-expanded" : "");
+
+        const rowEl = document.createElement(expandable ? "button" : "div");
+        if (expandable) {
+          rowEl.type = "button";
+          rowEl.setAttribute("aria-expanded", String(expanded));
+          rowEl.addEventListener("click", () => {
+            if (state.expandedAiCats.has(g.name)) state.expandedAiCats.delete(g.name);
+            else state.expandedAiCats.add(g.name);
+            state.lastCatSig = "";
+            renderCategoryDist(tree);
+            syncHeight(false);
+          });
+        }
+        rowEl.className = "cat-row" + (expandable ? " is-clickable" : "");
+
+        const bar = document.createElement("span");
+        bar.className = "cat-bar is-ai";
+        bar.style.width = `${Math.max(4, Math.round((Number(g.count || 0) / maxAi) * 100))}%`;
+        rowEl.appendChild(bar);
+
+        const nameWrap = document.createElement("span");
+        nameWrap.className = "cat-name";
+        if (expandable) {
+          const caret = document.createElement("span");
+          caret.className = "cat-caret";
+          caret.textContent = "▸";
+          nameWrap.appendChild(caret);
+        }
+        const nt = document.createElement("span");
+        nt.textContent = g.name || "未分类";
+        nameWrap.appendChild(nt);
+        rowEl.appendChild(nameWrap);
+
+        const cntWrap = document.createElement("span");
+        cntWrap.className = "cat-count-wrap num-hero";
+        const cnt = document.createElement("span");
+        cnt.className = "cat-count";
+        cnt.textContent = fmt(g.count || 0);
+        const pct = document.createElement("span");
+        pct.className = "cat-pct";
+        pct.textContent = pctText(Number(g.count || 0), aiTotal);
+        cntWrap.appendChild(cnt);
+        cntWrap.appendChild(pct);
+        rowEl.appendChild(cntWrap);
+
+        wrap.appendChild(rowEl);
+
+        if (expanded) {
+          const chips = document.createElement("div");
+          chips.className = "cat-sub-chips";
+          for (const sc of subs) {
+            const chip = document.createElement("span");
+            chip.className = "cat-chip";
+            const cn = document.createElement("span");
+            cn.textContent = sc.name || "未分类";
+            const cv = document.createElement("span");
+            cv.className = "cat-chip-num num-hero";
+            cv.textContent = fmt(sc.count || 0);
+            chip.appendChild(cn);
+            chip.appendChild(cv);
+            chips.appendChild(chip);
+          }
+          wrap.appendChild(chips);
+        }
+        grid.appendChild(wrap);
+      }
+      group.appendChild(grid);
+      body.appendChild(group);
+    }
+
+    if (showOther) {
+      const group = document.createElement("div");
+      group.className = "cat-group";
+      const head = document.createElement("div");
+      head.className = "cat-group-head";
+      const lbl = document.createElement("span");
+      lbl.className = "cat-group-label";
+      lbl.textContent = `其他收藏 · ${fmt(otherTotal)} 条`;
+      const sub = document.createElement("span");
+      sub.className = "cat-group-sub num-hero";
+      sub.textContent = `占全库 ${pctText(otherTotal, grandTotal)}`;
+      head.appendChild(lbl);
+      head.appendChild(sub);
+      group.appendChild(head);
+
+      const grid = document.createElement("div");
+      grid.className = "cat-grid";
+      const maxO = Math.max(1, ...otherSubs.map((s) => Number(s.count || 0)));
+      for (const s of otherSubs) {
+        const wrap = document.createElement("div");
+        wrap.className = "cat-row-wrap";
+        const rowEl = document.createElement("div");
+        rowEl.className = "cat-row";
+        const bar = document.createElement("span");
+        bar.className = "cat-bar";
+        bar.style.width = `${Math.max(4, Math.round((Number(s.count || 0) / maxO) * 100))}%`;
+        rowEl.appendChild(bar);
+
+        const nameWrap = document.createElement("span");
+        nameWrap.className = "cat-name";
+        nameWrap.textContent = s.name || "未分类";
+        rowEl.appendChild(nameWrap);
+
+        const cntWrap = document.createElement("span");
+        cntWrap.className = "cat-count-wrap num-hero";
+        const cnt = document.createElement("span");
+        cnt.className = "cat-count";
+        cnt.textContent = fmt(s.count || 0);
+        const pct = document.createElement("span");
+        pct.className = "cat-pct";
+        pct.textContent = pctText(Number(s.count || 0), otherTotal);
+        cntWrap.appendChild(cnt);
+        cntWrap.appendChild(pct);
+        rowEl.appendChild(cntWrap);
+
+        wrap.appendChild(rowEl);
+        grid.appendChild(wrap);
+      }
+      group.appendChild(grid);
+      body.appendChild(group);
+    }
   }
 
   function renderHomepage(hp) {
@@ -326,10 +540,55 @@
     if (!targets.length) {
       emptyEl.hidden = false;
       listEl.hidden = true;
+      state.lastHpSig = "";
       return;
     }
     emptyEl.hidden = true;
     listEl.hidden = false;
+
+    const hpSig = JSON.stringify({
+      busy: Boolean(hp.busy),
+      cur: hp.current_target_id || "",
+      targets: targets.map((t) => ({
+        id: t.id, name: t.name, enabled: Boolean(t.enabled),
+        file_count: t.file_count || 0, interval_label: t.interval_label || "",
+        next_due_at: t.next_due_at || "", due: Boolean(t.due),
+        dest: t.dest || "", target_dir: t.target_dir || "",
+        dest_exists: Boolean(t.dest_exists), in_last_run: Boolean(t.in_last_run),
+        current_new_count: t.current_new_count || 0,
+        last_run: t.last_run || {},
+      })),
+    });
+    if (hpSig === state.lastHpSig) return;
+    state.lastHpSig = hpSig;
+
+    const makeHpIcon = (kind) => {
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", "0 0 16 16");
+      svg.setAttribute("width", "14");
+      svg.setAttribute("height", "14");
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "1.4");
+      svg.setAttribute("stroke-linecap", "round");
+      svg.setAttribute("stroke-linejoin", "round");
+      svg.setAttribute("aria-hidden", "true");
+      const add = (tag, attrs) => {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        svg.appendChild(el);
+      };
+      if (kind === "run") {
+        add("path", { d: "M13 8a5 5 0 1 1-1.46-3.54" });
+        add("path", { d: "M13 3v3h-3" });
+      } else if (kind === "open") {
+        add("path", { d: "M2.5 5a1.5 1.5 0 0 1 1.5-1.5h2.2l1.3 1.5H12a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5V5z" });
+      } else {
+        add("path", { d: "M11.2 2.8a1.5 1.5 0 0 1 2.12 2.12L6.2 12.04l-2.8.68.68-2.8 7.12-7.12z" });
+      }
+      return svg;
+    };
+
     listEl.innerHTML = "";
     for (const t of targets) {
       const last = t.last_run || {};
@@ -388,22 +647,41 @@
 
       const meta = document.createElement("div");
       meta.className = "hp-meta num-hero";
-      const parts = [`${fmt(t.file_count || 0)} 文件`];
-      if (t.interval_label) parts.push(t.interval_label);
-      if (t.next_due_at && t.enabled) parts.push(t.due ? "已到期" : `下次 ${t.next_due_at}`);
-      if (last.ok === false && last.error) parts.push(last.error);
-      else if (t.dest) parts.push(t.dest);
-      meta.textContent = parts.join(" · ");
+      const metaText = (last.ok === false && last.error)
+        ? last.error
+        : (t.dest || t.interval_label || "—");
+      meta.textContent = metaText;
+      if (t.dest) meta.title = t.dest;
       info.appendChild(titleLine);
       info.appendChild(meta);
+
+      const right = document.createElement("div");
+      right.className = "hp-row-right";
+
+      const stat = document.createElement("div");
+      stat.className = "hp-row-stat num-hero";
+      const statFiles = document.createElement("span");
+      statFiles.className = "hp-stat-files";
+      statFiles.textContent = `${fmt(t.file_count || 0)} 文件`;
+      const statSub = document.createElement("span");
+      statSub.className = "hp-stat-sub";
+      if (t.next_due_at && t.enabled) {
+        statSub.textContent = t.due ? "已到期" : `下次 ${t.next_due_at}`;
+      } else {
+        statSub.textContent = t.interval_label || (t.enabled ? "待巡检" : "已停用");
+      }
+      stat.appendChild(statFiles);
+      stat.appendChild(statSub);
 
       const actions = document.createElement("div");
       actions.className = "hp-row-actions";
       const btnRun = document.createElement("button");
       btnRun.type = "button";
-      btnRun.className = "pill-btn lg-pill tiny-pill";
-      btnRun.textContent = "巡检";
+      btnRun.className = "hp-icon-btn";
+      btnRun.title = "立即巡检";
+      btnRun.setAttribute("aria-label", "立即巡检");
       btnRun.disabled = Boolean(hp.busy);
+      btnRun.appendChild(makeHpIcon("run"));
       btnRun.addEventListener("click", async () => {
         const res = await api("/api/homepage/run", { target_id: t.id });
         if (!res.ok) showModal("无法巡检", res.error || "");
@@ -411,22 +689,29 @@
       });
       const btnOpen = document.createElement("button");
       btnOpen.type = "button";
-      btnOpen.className = "pill-btn lg-pill tiny-pill";
-      btnOpen.textContent = "打开";
+      btnOpen.className = "hp-icon-btn";
+      btnOpen.title = "打开本地目录";
+      btnOpen.setAttribute("aria-label", "打开本地目录");
       btnOpen.disabled = !t.dest_exists;
+      btnOpen.appendChild(makeHpIcon("open"));
       btnOpen.addEventListener("click", () => api("/api/homepage/open-folder", { dest: t.target_dir || t.dest || "" }));
       const btnEdit = document.createElement("button");
       btnEdit.type = "button";
-      btnEdit.className = "pill-btn lg-pill tiny-pill";
-      btnEdit.textContent = "编辑";
+      btnEdit.className = "hp-icon-btn";
+      btnEdit.title = "编辑追踪目标";
+      btnEdit.setAttribute("aria-label", "编辑追踪目标");
+      btnEdit.appendChild(makeHpIcon("edit"));
       btnEdit.addEventListener("click", () => openTargetModal(t));
       actions.appendChild(btnRun);
       actions.appendChild(btnOpen);
       actions.appendChild(btnEdit);
 
+      right.appendChild(stat);
+      right.appendChild(actions);
+
       main.appendChild(swWrap);
       main.appendChild(info);
-      main.appendChild(actions);
+      main.appendChild(right);
       row.appendChild(main);
       listEl.appendChild(row);
     }
@@ -645,13 +930,29 @@
     else pollOnce();
   });
   $("btn-open").addEventListener("click", () => api("/api/open-folder", {}));
+  function normalizeReportText(text) {
+    return String(text || "").replace(/待判定/g, "待加工（缺 AI 判定）");
+  }
+
+  async function openGapsModal() {
+    const res = await api("/api/gaps");
+    if (!res || !res.ok) return;
+    state.gapsCache = res;
+    $("gaps-modal-title").textContent = `待加工 ${res.count || 0} 条`;
+    $("gaps-modal-text").textContent = res.text || "";
+    $("btn-gaps-tr").hidden = !res.has_tr;
+    $("btn-gaps-tr").disabled = Boolean(res.tr_busy);
+    $("gaps-tr-status").textContent = res.tr_status || "";
+    $("gaps-mask").hidden = false;
+  }
+
   function closeReportModal() {
     hideSurface($("report-mask"));
     $("report-copy-hint").textContent = "";
     $("report-copy-hint").className = "form-hint report-copy-hint";
   }
 
-  function openReportModal(report, markdown) {
+  function openReportModal(report, markdown, live) {
     const rep = report || {};
     const rows = Array.isArray(rep.rows) ? rep.rows : [];
     const scope = rep.scope || {};
@@ -685,24 +986,75 @@
       pill.hidden = true;
     }
 
+    const m = rep.metrics || null;
+    const liveObj = (live && typeof live === "object") ? live : null;
+    const liveGap = (liveObj && typeof liveObj.gap_count === "number") ? Number(liveObj.gap_count) : null;
+    const liveTotal = (liveObj && Number(liveObj.total || 0)) || 0;
+    const liveAi = (liveObj && Number(liveObj.ai || 0)) || 0;
+    const patchStages = new Set(["新增收藏", "视频转写", "百字介绍", "概念标引"]);
+    const hasHistPatchWarn = (Number((m && m.new_pending) || 0) > 0)
+      || rows.some((r) => String((r && r["状态"]) || "").toLowerCase() === "warn" && patchStages.has(String((r && r["环节"]) || "")));
+    const resolvedLater = liveGap === 0 && hasHistPatchWarn;
+
+    const banner = $("report-live-banner");
+    banner.textContent = "";
+    if (liveGap !== null && liveGap > 0) {
+      banner.className = "report-live-banner is-action";
+      const txt = document.createElement("span");
+      txt.className = "report-live-text num-hero";
+      txt.textContent = `当前知识库仍有 ${fmt(liveGap)} 条待加工（缺 AI 判定 / 转写 / 介绍等）`;
+      const act = document.createElement("button");
+      act.type = "button";
+      act.className = "report-live-btn";
+      act.textContent = "去补加工";
+      act.addEventListener("click", () => {
+        closeReportModal();
+        openGapsModal();
+      });
+      banner.appendChild(txt);
+      banner.appendChild(act);
+      banner.hidden = false;
+    } else if (resolvedLater || (liveObj && liveObj.stale_vs_report && liveGap === 0)) {
+      banner.className = "report-live-banner is-resolved";
+      const parts = ["该报告为批次历史快照"];
+      if (resolvedLater) parts.push("未完成项后续已全部补齐");
+      if (liveTotal > 0) {
+        parts.push(`当前 ${fmt(liveTotal)} 收藏 / ${fmt(liveAi)} AI 笔记 / 全部就绪`);
+      }
+      const txt = document.createElement("span");
+      txt.className = "report-live-text num-hero";
+      txt.textContent = parts.join(" · ");
+      banner.appendChild(txt);
+      banner.hidden = false;
+    } else {
+      banner.hidden = true;
+    }
+
+    const patchBtn = $("btn-report-patch");
+    if (patchBtn) patchBtn.hidden = !(liveGap !== null && liveGap > 0);
+
     const kpiBox = $("report-kpis");
     kpiBox.textContent = "";
-    const m = rep.metrics || null;
     if (m && typeof m === "object") {
+      const newPending = Number(m.new_pending || 0);
       const kpis = [
-        { label: "总收藏", num: fmt(m.total || 0), cls: "", sub: "" },
+        { label: "总收藏", num: fmt(m.total || 0), cls: "", sub: liveTotal > 0 && liveTotal !== Number(m.total || 0) ? `当前 ${fmt(liveTotal)}` : "", subCls: "" },
         {
           label: "本次新增",
           num: Number(m.new || 0) > 0 ? `+${fmt(m.new)}` : "0",
-          cls: Number(m.new || 0) > 0 ? (Number(m.new_pending || 0) > 0 ? "is-warn" : "is-ok") : "",
-          sub: Number(m.new_pending || 0) > 0 ? `含 ${fmt(m.new_pending)} 待判定` : "",
+          cls: Number(m.new || 0) > 0 ? (newPending > 0 && !resolvedLater ? "is-warn" : "is-ok") : "",
+          sub: newPending > 0 ? (resolvedLater ? "后续已补齐" : `含 ${fmt(newPending)} 待加工`) : "",
+          subCls: newPending > 0 ? (resolvedLater ? "is-ok" : "is-warn") : "",
         },
-        { label: "本次取消", num: fmt(m.removed || 0), cls: "", sub: "" },
+        { label: "本次取消", num: fmt(m.removed || 0), cls: "", sub: "", subCls: "" },
         {
           label: "AI 笔记",
           num: fmt(m.ai || 0),
           cls: "",
-          sub: Number(m.concepts || 0) > 0 ? `${fmt(m.concepts)} 概念` : "",
+          sub: (liveAi > 0 && liveAi !== Number(m.ai || 0))
+            ? `当前 ${fmt(liveAi)}`
+            : (Number(m.concepts || 0) > 0 ? `${fmt(m.concepts)} 概念` : ""),
+          subCls: "",
         },
       ];
       for (const k of kpis) {
@@ -718,7 +1070,7 @@
         card.appendChild(val);
         if (k.sub) {
           const sub = document.createElement("span");
-          sub.className = "report-kpi-sub num-hero";
+          sub.className = `report-kpi-sub num-hero${k.subCls ? ` ${k.subCls}` : ""}`;
           sub.textContent = k.sub;
           card.appendChild(sub);
         }
@@ -739,9 +1091,10 @@
     } else {
       for (const r of rows) {
         const stRaw = String((r && r["状态"]) || "ok").toLowerCase();
-        const stCls = stRaw === "warn" ? "is-warn" : stRaw === "skip" ? "is-skip" : "is-ok";
         const stageText = String((r && (r["环节"] || r.title || r.name)) || "步骤");
-        const resultText = String((r && (r["结果"] || r.result || r.message)) || "—");
+        const isResolvedRow = resolvedLater && stRaw === "warn" && patchStages.has(stageText);
+        const stCls = isResolvedRow ? "is-resolved" : (stRaw === "warn" ? "is-warn" : stRaw === "skip" ? "is-skip" : "is-ok");
+        const resultText = normalizeReportText(String((r && (r["结果"] || r.result || r.message)) || "—"));
 
         const rowEl = document.createElement("div");
         rowEl.className = `report-row ${stCls}`;
@@ -754,6 +1107,12 @@
         const result = document.createElement("span");
         result.className = "report-result num-hero";
         result.textContent = resultText;
+        if (isResolvedRow) {
+          const tag = document.createElement("span");
+          tag.className = "report-resolved-tag";
+          tag.textContent = "后续已补齐";
+          result.appendChild(tag);
+        }
         rowEl.appendChild(dot);
         rowEl.appendChild(stage);
         rowEl.appendChild(result);
@@ -770,10 +1129,14 @@
   $("btn-report").addEventListener("click", async () => {
     const res = await api("/api/report");
     if (res && res.ok && res.report) {
-      openReportModal(res.report, res.markdown || "");
+      openReportModal(res.report, res.markdown || "", res.live || null);
     } else {
       showModal("入库报告", "本批次暂无入库报告。");
     }
+  });
+  $("btn-report-patch").addEventListener("click", () => {
+    closeReportModal();
+    openGapsModal();
   });
   $("btn-report-close").addEventListener("click", closeReportModal);
   $("btn-report-copy").addEventListener("click", () => {
@@ -793,16 +1156,14 @@
     if (state.data && state.data.env_message) showModal("环境提示", state.data.env_message);
   });
 
-  $("btn-patch").addEventListener("click", async () => {
-    const res = await api("/api/gaps");
-    if (!res || !res.ok) return;
-    state.gapsCache = res;
-    $("gaps-modal-title").textContent = `待加工 ${res.count || 0} 条`;
-    $("gaps-modal-text").textContent = res.text || "";
-    $("btn-gaps-tr").hidden = !res.has_tr;
-    $("btn-gaps-tr").disabled = Boolean(res.tr_busy);
-    $("gaps-tr-status").textContent = res.tr_status || "";
-    $("gaps-mask").hidden = false;
+  $("btn-patch").addEventListener("click", openGapsModal);
+  document.querySelectorAll("#cat-tabs .cat-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.catTab = btn.dataset.catTab || "all";
+      state.lastCatSig = "";
+      renderCategoryDist((state.data && state.data.category_tree) || null);
+      syncHeight(false);
+    });
   });
   $("btn-gaps-close").addEventListener("click", () => { hideSurface($("gaps-mask")); });
   $("btn-gaps-ai").addEventListener("click", () => copyText((state.gapsCache && state.gapsCache.ai_prompt) || "", $("gaps-tr-status"), "已复制 AI 补齐指令"));

@@ -6,7 +6,7 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.2.8-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.2.9-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![GUI](https://img.shields.io/badge/GUI-WebView2%20%2B%20Tkinter-19c8b9.svg)
@@ -28,6 +28,16 @@
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
 
+## V0.2.9 本版变更
+
+重构主界面信息密度、入库报告弹窗与主页日更操作区，并落地高级视觉对齐（光学对齐）：
+
+- **主界面新增「类别分布」明细**：`engine.preflight()` 同步返回 `category_tree`（AI 笔记一级大类 + 二级子类别、其他收藏全类与待分类计数），主面板 KPI 下方支持 `全部 / AI 笔记 / 其他收藏` 切换与点击 AI 大类原地展开二级子类别胶囊
+- **消灭重复的「待加工」文案**：0 待加工时状态行统一显示「全部就绪」，KPI 副标题隐藏 `· 待加工 0`，无待加工且非忙碌时整块隐藏 `#gap-wrap`
+- **重构「入库报告」弹窗与实时对账闭环**：移除 `.modal-box` 悬停泛白选中感，重排为「标题细分隔线 → 实时对账提示条 → 单条 4 列 KPI 条带 → 细线分隔环节列表」；后端 `/api/report` 透出 `live` 实时状态，统一将「待判定」展示为「待加工（缺 AI 判定）」，历史已补齐自动标注「后续已补齐」，仍有待加工项时弹窗内直达「去补加工」
+- **主页日更方案 A（悬停线性图标 + 细线列表）**：去除重复圆角小卡片与常驻实底按钮墙，右侧改为 `grid-area: 1 / 1` 同位双态槽（常态静默展示文件数/下次时间，悬停或聚焦淡入 `↻ / 📁 / ✎` 三颗无底微图标），并增加签名缓存防轮询闪烁
+- **6 处光学对齐微调**：图文胶囊不对称内边距与汉字中线圆点补偿、大号 KPI 数字光学左挂齐、日历按钮同心圆角 `6px`、折叠三角重心微移、表单提示对齐输入框文字起点（`102px`）
+
 ## V0.2.8 本版变更
 
 修复设置页展开「高级 · MCP 接入」时的垂直截断问题：
@@ -43,16 +53,7 @@
 - **键盘焦点收敛与清理**：统一 `:focus-visible` 轮廓（鼠标点击不留焦点环），并新增 `hideSurface()` 在关闭弹窗、日历、入库报告、待加工清单、主页日更弹窗及切页时清理残留焦点
 - **圆角尺度对齐**：`.brand-icon` `7px → 8px`（字色统一 `var(--text-1)`）、`.gap-item` `9px → 10px`、`.report-kpi` `11px → 10px`
 
-## V0.2.6 本版变更
-
-整合收藏增量加速、界面精简重构与主页日更预检提速：
-
-- **收藏「快速增量」遇已存早停（`#16-1` + `#16-2`）**：日常增量同步透传 `--incremental`（遇已存连续 2 页即早停并合并本地旧库，无新增跳过收藏夹全量重拉，耗时从十几分钟压至 **5~10 秒**）；无基线自动回退全仓；MCP `dy_sync` 新增可选布尔参数 `incremental`
-- **重做液态玻璃「入库报告」弹窗**：修复原版误把中文键对象输出为原始 JSON 的问题，升级为模式徽标 + 4 格 KPI 指标卡 + 状态圆点结构化环节列表 + 一键复制 Markdown 表格
-- **顶栏三段净化与全页炭灰玻璃统一**：顶栏仅保留左品牌、中两大功能页切换、右 `设置 | 最小化 / 关闭`；业务操作按钮归位各功能页 `.page-toolbar`，取消「快速增量」突兀浅白主按钮，统一深炭灰玻璃 + 6px 绿色微光指示点
-- **主页日更预检提速与防误报**：`_FAST_PROBE_SCRIPT` 下沉 `earliest_ts` 时间过滤消灭置顶/旧作品误报空跑；并发从 `Semaphore(3)` 提至 `Semaphore(6)`、单目标超时 10s；支持 `HP_PROBE_PROGRESS` 实时进度与 `cancel` 秒级取消；`in_place` 模式移除双遍冗余全盘 `os.walk`；合并秒跳过目标写盘并修复巡检中途 `last_summary` 残留旧值；支持可选收尾钩子 `post_sync_hook`
-
-> 更早版本变更（V0.1.4–V0.2.5）已收拢至 [CHANGELOG.md](CHANGELOG.md)。
+> 更早版本变更（V0.1.4–V0.2.6）已收拢至 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 主要功能
 
@@ -159,12 +160,12 @@ export-<范围>-<时间戳>/
 
 ## 下载安装
 
-当前版本 **V0.2.8**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.2.9**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.2.8.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.2.8-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.2.9.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.2.9-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 

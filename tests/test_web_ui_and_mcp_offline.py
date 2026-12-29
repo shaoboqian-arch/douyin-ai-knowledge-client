@@ -55,6 +55,7 @@ def bare_controller():
     c.phase_modes = {k: "pending" for k, _ in web_ui.PHASES}
     c.progress = {"value": 0, "max": 1, "indeterminate": False}
     c.stats = web_ui._blank_stats()
+    c.category_tree = None
     c.gaps = []
     c.state_text = ""
     c.state_level = "muted"
@@ -254,12 +255,12 @@ class ControllerTests(unittest.TestCase):
 
             c._finish({"ok": True, "total": 4, "gap_count": 0, "batch_path": "D:/b2"},
                       mode="export")
-            self.assertEqual(c.state_text, "导出完成 · 4 条 · 待加工 0")
+            self.assertEqual(c.state_text, "导出完成 · 4 条 · 全部就绪")
             self.assertEqual(c.phase_modes["export"], "done")
 
             c._finish({"ok": True, "total": 5, "gap_count": 0, "batch_path": "D:/b3"},
                       mode="retry")
-            self.assertEqual(c.state_text, "续跑完成 · 5 条 · 待加工 0")
+            self.assertEqual(c.state_text, "续跑完成 · 5 条 · 全部就绪")
 
             c._finish({"ok": False, "error": "采集失败",
                        "batch_path": "D:/b4",
@@ -294,6 +295,48 @@ class ControllerTests(unittest.TestCase):
         with mock.patch.object(web_ui.config, "load", return_value={"project_dir": ""}):
             self.assertEqual(c.start_transcribe(),
                              {"ok": False, "error": "没有可转写的缺失视频"})
+
+    def test_report_payload_live_reconciliation(self):
+        c = bare_controller()
+        c.stats = {
+            "video": {"total": 10, "ok": 10, "gap": 0},
+            "album": {"total": 2, "ok": 2, "gap": 0},
+            "ai": {"total": 4, "ok": 4, "gap": 0},
+        }
+        c.gaps = []
+        c.report = {
+            "rows": [
+                {"环节": "新增收藏", "结果": "2 条，其中 2 条待判定", "状态": "warn"},
+            ],
+            "metrics": {"total": 12, "ai": 3, "new": 2, "new_pending": 2, "pending": 2},
+        }
+        out = c.report_payload()
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["live"]["gap_count"], 0)
+        self.assertEqual(out["live"]["total"], 12)
+        self.assertEqual(out["live"]["ai"], 4)
+        self.assertTrue(out["live"]["stale_vs_report"])
+
+    def test_preflight_category_tree(self):
+        rows = [
+            {"作品ID": "1", "类型": "视频", "AI相关": "是", "AI类别": "AI效率办公", "标题/文案": "提示词技巧", "发布时间": "2026-12-01"},
+            {"作品ID": "2", "类型": "图集", "AI相关": "是", "AI类别": "AI效率办公", "标题/文案": "自动化工作流", "发布时间": "2026-12-02"},
+            {"作品ID": "3", "类型": "视频", "AI相关": "否", "AI类别": "", "标题/文案": "做饭常识", "发布时间": "2026-12-03"},
+            {"作品ID": "4", "类型": "视频", "AI相关": "待定", "AI类别": "", "标题/文案": "未知", "发布时间": "2026-12-04"},
+        ]
+        with mock.patch.object(web_ui.engine, "status", return_value={"project_ok": True, "project_dir": "D:/fake", "kb_dir": ""}), \
+             mock.patch.object(web_ui.engine, "load_rows", return_value=rows), \
+             mock.patch.object(web_ui.engine, "load_concepts", return_value={}):
+            pre = web_ui.engine.preflight("", "")
+        self.assertTrue(pre["ok"])
+        tree = pre["category_tree"]
+        self.assertEqual(tree["ai"]["total"], 2)
+        self.assertEqual(tree["ai"]["groups"][0]["name"], "AI效率办公")
+        self.assertEqual(tree["ai"]["groups"][0]["count"], 2)
+        self.assertTrue(len(tree["ai"]["groups"][0]["subs"]) >= 1)
+        self.assertEqual(tree["other"]["total"], 1)
+        self.assertTrue(len(tree["other"]["subs"]) == 1)
+        self.assertEqual(tree["pending"], 1)
 
     def test_gaps_payload(self):
         c = bare_controller()
@@ -531,6 +574,14 @@ class WebHttpTests(unittest.TestCase):
             def homepage_relogin(self):
                 return {"ok": True}
 
+            def report_payload(self):
+                rep = self.report
+                if not rep and self.last_batch:
+                    rep = web_ui.kbreport.load(self.last_batch) or {}
+                md = web_ui.kbreport.render_md(rep) if rep else ""
+                return {"ok": bool(rep), "report": rep or {}, "markdown": md,
+                        "live": {"gap_count": 0, "total": 0, "ai": 0, "stale_vs_report": False}}
+
         self.stub = Stub()
         self.calls = calls
         handler = type("BoundHandler", (web_ui._Handler,), {
@@ -583,7 +634,8 @@ class WebHttpTests(unittest.TestCase):
         self.assertEqual(json.loads(raw.decode("utf-8")), {"enabled": False})
         code, _, raw = self.request("GET", "/api/report", token="dy-tok")
         self.assertEqual(json.loads(raw.decode("utf-8")),
-                         {"ok": False, "report": {}, "markdown": ""})
+                         {"ok": False, "report": {}, "markdown": "",
+                          "live": {"gap_count": 0, "total": 0, "ai": 0, "stale_vs_report": False}})
         code, _, raw = self.request("GET", "/api/nope", token="dy-tok")
         self.assertEqual(code, 404)
 

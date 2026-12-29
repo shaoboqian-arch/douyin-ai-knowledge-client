@@ -356,6 +356,9 @@ def preflight(frm="", to="", project_dir=None):
     tdir = os.path.join(project, "work", "transcripts")
     by_type = {"视频": 0, "图集": 0}
     by_sub = {}
+    ai_tree = {}
+    other_subs = {}
+    other_total = 0
     stats = {g: {"total": 0, "ok": 0, "gap": 0} for g in ("video", "album", "ai")}
     gaps = []
     ai = pending = gap = 0
@@ -377,6 +380,14 @@ def preflight(frm="", to="", project_dir=None):
         if a in ("是", "否"):
             name = subcat.classify(r, ttext)["子类别"]
             by_sub[name] = by_sub.get(name, 0) + 1
+            if a == "是":
+                top_cat = str(r.get("AI类别") or "").strip() or "未分类"
+                node = ai_tree.setdefault(top_cat, {"count": 0, "subs": {}})
+                node["count"] += 1
+                node["subs"][name] = node["subs"].get(name, 0) + 1
+            else:
+                other_total += 1
+                other_subs[name] = other_subs.get(name, 0) + 1
         reasons = manifest.gap_reasons(r, kind, concepts.get(wid), ttext)
         bucket = "album" if kind == "图集" else "video"
         stats[bucket]["total"] += 1
@@ -403,12 +414,34 @@ def preflight(frm="", to="", project_dir=None):
             stats[bucket]["ok"] += 1
             if a == "是":
                 stats["ai"]["ok"] += 1
+    ai_groups = []
+    for cat_name, node in sorted(ai_tree.items(), key=lambda kv: (-kv[1]["count"], kv[0])):
+        ai_groups.append({
+            "name": cat_name,
+            "count": node["count"],
+            "subs": [
+                {"name": sn, "count": sc}
+                for sn, sc in sorted(node["subs"].items(), key=lambda kv: (-kv[1], kv[0]))
+            ],
+        })
+    category_tree = {
+        "ai": {"total": ai, "groups": ai_groups},
+        "other": {
+            "total": other_total,
+            "subs": [
+                {"name": sn, "count": sc}
+                for sn, sc in sorted(other_subs.items(), key=lambda kv: (-kv[1], kv[0]))
+            ],
+        },
+        "pending": pending,
+    }
     return {
         "ok": True, "from": frm, "to": to,
         "total": len(rows), "in_range": len(picked),
         "by_type": by_type,
         "by_sub": sorted(({"子类别": k, "条数": v} for k, v in by_sub.items()),
                          key=lambda x: -x["条数"]),
+        "category_tree": category_tree,
         "stats": stats,
         "gaps": gaps,
         "ai": ai, "ai_pending": pending, "gap": gap,

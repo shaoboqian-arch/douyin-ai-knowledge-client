@@ -111,6 +111,7 @@ class DouyinWebController:
         self.phase_modes = {k: "pending" for k, _ in PHASES}
         self.progress = {"value": 0, "max": 1, "indeterminate": False}
         self.stats = _blank_stats()
+        self.category_tree = None
         self.gaps = []
         self.state_text = "正在检查环境…"
         self.state_level = "muted"
@@ -281,6 +282,7 @@ class DouyinWebController:
                 "phase_modes": dict(self.phase_modes),
                 "progress": dict(self.progress),
                 "stats": {k: dict(v) for k, v in self.stats.items()},
+                "category_tree": getattr(self, "category_tree", None),
                 "gap_count": len(self.gaps),
                 "gap_heading": gap_heading(len(self.gaps)),
                 "gaps": gap_rows,
@@ -517,6 +519,7 @@ class DouyinWebController:
             self.frm, self.to = f_val, t_val
             if pre.get("ok"):
                 self.last_preflight = {"key": (f_val, t_val), "at": time.time(), "data": pre}
+                self.category_tree = pre.get("category_tree")
                 n = int(pre.get("in_range") or 0)
                 if n:
                     bt = pre.get("by_type") or {}
@@ -531,7 +534,8 @@ class DouyinWebController:
                     self.gaps = pre.get("gaps") or []
                     self.phase_modes = {k: ("done" if k == "check" else "pending") for k, _ in PHASES}
                     gn = len(self.gaps)
-                    self.set_state(f"当前知识库 · {n:,} 条 · 待加工 {gn:,}（上次导出已旧）", "ok")
+                    state_suffix = f"待加工 {gn:,}" if gn else "全部就绪"
+                    self.set_state(f"当前知识库 · {n:,} 条 · {state_suffix}（上次导出已旧）", "ok")
                     self.hint_text = (
                         f"待加工 {gn:,} 条：点右侧「补加工」复制清单或 AI 指令，"
                         "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。"
@@ -607,12 +611,14 @@ class DouyinWebController:
                         self.range_hint = "范围内 0 条：换一个日期，或留空导出全部"
                         self.range_level = "warn"
                     self.stats = pre.get("stats") or _blank_stats()
+                    self.category_tree = pre.get("category_tree")
                     self.gaps = pre.get("gaps") or []
                     if not self.panel_visible:
                         self.phase_modes = {k: ("done" if k == "check" else "pending") for k, _ in PHASES}
                         self.panel_visible = True
                     gn = len(self.gaps)
-                    self.set_state(f"已刷新本地数据 · {n:,} 条 · 待加工 {gn:,}", "ok")
+                    state_suffix = f"待加工 {gn:,}" if gn else "全部就绪"
+                    self.set_state(f"已刷新本地数据 · {n:,} 条 · {state_suffix}", "ok")
                     self.hint_text = (
                         f"待加工 {gn:,} 条：点右侧「补加工」复制清单或 AI 指令，"
                         "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。"
@@ -652,6 +658,7 @@ class DouyinWebController:
             self.last_preflight = None
             self.report = {}
             self.stats = _blank_stats()
+            self.category_tree = None
             self.gaps = []
             self.hint_text = ""
             self.retry_visible = False
@@ -700,6 +707,7 @@ class DouyinWebController:
             self.last_batch = ""
             self.report = {}
             self.stats = _blank_stats()
+            self.category_tree = None
             self.gaps = []
             self.hint_text = ""
             self.retry_visible = False
@@ -792,13 +800,14 @@ class DouyinWebController:
                 self.report = p.get("report") or {}
                 total = int(p.get("total") or 0)
                 gn = int(p.get("gap_count") or 0)
+                state_suffix = f"待加工 {gn:,}" if gn else "全部就绪"
                 if mode == "export":
-                    self.set_state(f"导出完成 · {total:,} 条 · 待加工 {gn:,}", "ok")
+                    self.set_state(f"导出完成 · {total:,} 条 · {state_suffix}", "ok")
                 elif mode == "retry":
-                    self.set_state(f"续跑完成 · {total:,} 条 · 待加工 {gn:,}", "ok")
+                    self.set_state(f"续跑完成 · {total:,} 条 · {state_suffix}", "ok")
                 else:
                     new = int(p.get("new_count") or 0)
-                    self.set_state(f"完成 · {total:,} 条 · 新增 {new:,} · 待加工 {gn:,}", "ok")
+                    self.set_state(f"完成 · {total:,} 条 · 新增 {new:,} · {state_suffix}", "ok")
                 self.hint_text = (
                     f"待加工 {gn:,} 条：明细见批次《导出报告》的待加工一节；"
                     "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。"
@@ -817,6 +826,43 @@ class DouyinWebController:
                     self.hint_text = ""
                     self.retry_visible = False
         threading.Thread(target=self.refresh_env, kwargs={"preserve_state": True}, daemon=True).start()
+
+    def report_payload(self):
+        with self.lock:
+            rep = getattr(self, "report", None) or {}
+            last_batch = getattr(self, "last_batch", "") or ""
+            gaps = list(getattr(self, "gaps", None) or [])
+            stats = getattr(self, "stats", None) or {}
+        if not rep and last_batch:
+            try:
+                rep = kbreport.load(last_batch) or {}
+            except Exception:
+                rep = {}
+        md = kbreport.render_md(rep) if rep else ""
+        gap_count = len(gaps)
+        live_total = int((stats.get("video") or {}).get("total", 0)) + int((stats.get("album") or {}).get("total", 0))
+        live_ai = int((stats.get("ai") or {}).get("total", 0))
+        rep_metrics = (rep or {}).get("metrics") or {}
+        hist_pending = int(rep_metrics.get("new_pending") or 0) + int(rep_metrics.get("pending") or 0)
+        has_hist_warn = any(str(r.get("状态") or "").lower() == "warn" for r in ((rep or {}).get("rows") or []))
+        stale_vs_report = bool(
+            rep and (
+                (live_total and rep_metrics.get("total") is not None and live_total != int(rep_metrics.get("total") or 0))
+                or (live_ai and rep_metrics.get("ai") is not None and live_ai != int(rep_metrics.get("ai") or 0))
+                or ((hist_pending > 0 or has_hist_warn) and gap_count == 0)
+            )
+        )
+        return {
+            "ok": bool(rep),
+            "report": rep or {},
+            "markdown": md,
+            "live": {
+                "gap_count": gap_count,
+                "total": live_total,
+                "ai": live_ai,
+                "stale_vs_report": stale_vs_report,
+            },
+        }
 
     def gaps_payload(self):
         with self.lock:
@@ -1062,11 +1108,7 @@ class _Handler(BaseHTTPRequestHandler):
             elif path == "/api/gaps":
                 self._send_json(200, self.controller.gaps_payload())
             elif path == "/api/report":
-                rep = self.controller.report
-                if not rep and self.controller.last_batch:
-                    rep = kbreport.load(self.controller.last_batch) or {}
-                md = kbreport.render_md(rep) if rep else ""
-                self._send_json(200, {"ok": bool(rep), "report": rep or {}, "markdown": md})
+                self._send_json(200, self.controller.report_payload())
             elif path == "/api/settings/status":
                 self._send_json(200, self.controller.settings_load())
             elif path == "/api/homepage/state":
