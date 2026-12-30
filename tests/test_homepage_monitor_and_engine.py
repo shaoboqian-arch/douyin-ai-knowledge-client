@@ -421,11 +421,19 @@ class EngineLogicTests(unittest.TestCase):
         self.assertEqual(engine.parse_range("2026-11-01", "2026-11-30"),
                          (True, "2026-11-01", "2026-11-30", ""))
         self.assertEqual(engine.parse_range("2026-11-30", "2026-11-30")[0], True)
-        ok, _f, _t, err = engine.parse_range("2026-11-01", "")
+        # V0.3.0 起契约支持单边日期（README「支持单侧或双侧」，批次名 _latest / earliest_）
+        self.assertEqual(engine.parse_range("2026-11-01", ""),
+                         (True, "2026-11-01", "", ""))
+        self.assertEqual(engine.parse_range("", "2026-11-01"),
+                         (True, "", "2026-11-01", ""))
+        self.assertEqual(engine.parse_range(" 2026-11-01 ", None),
+                         (True, "2026-11-01", "", ""))
+        ok, _f, _t, err = engine.parse_range("2026/11/01", "")
         self.assertFalse(ok)
-        self.assertIn("要么都填", err)
-        ok, _f, _t, err = engine.parse_range("", "2026-11-01")
+        self.assertIn("YYYY-MM-DD", err)
+        ok, _f, _t, err = engine.parse_range("", "2026/11/01")
         self.assertFalse(ok)
+        self.assertIn("YYYY-MM-DD", err)
         ok, _f, _t, err = engine.parse_range("2026/11/01", "2026-11-30")
         self.assertFalse(ok)
         self.assertIn("YYYY-MM-DD", err)
@@ -436,6 +444,14 @@ class EngineLogicTests(unittest.TestCase):
         self.assertEqual(engine.batch_label("", ""), "all")
         self.assertEqual(engine.batch_label("2026-11-01", "2026-11-30"),
                          "2026-11-01_2026-11-30")
+        self.assertEqual(engine.batch_label("2026-11-01", ""),
+                         "2026-11-01_latest")
+        self.assertEqual(engine.batch_label("", "2026-11-30"),
+                         "earliest_2026-11-30")
+        self.assertEqual(engine.batch_label("2026-11-01", "", has_filter=True),
+                         "2026-11-01_latest-filtered")
+        self.assertEqual(engine.batch_label("", "2026-11-30", has_filter=True),
+                         "earliest_2026-11-30-filtered")
 
     def test_unique_batch(self):
         with tempfile.TemporaryDirectory() as td:
@@ -716,6 +732,542 @@ class ConfigAndDetectTests(unittest.TestCase):
             self.assertEqual(detect.mask_sec_uid(""), "")
             self.assertEqual(detect.mask_sec_uid("短账号"), "短账号")
             self.assertEqual(detect.mask_sec_uid("0123456789abcdefXYZ"), "0123456789…fXYZ")
+
+
+class EngineRangeAndStateExtraTests(unittest.TestCase):
+    """engine 拆分后日期、状态读写与回调边界的纯离线补盲。"""
+
+    def test_parse_range_leap_and_single_side_invalid(self):
+        self.assertEqual(engine.parse_range("2028-02-29", ""),
+                         (True, "2028-02-29", "", ""))
+        ok, f_val, t_val, err = engine.parse_range("2026-02-29", "")
+        self.assertFalse(ok)
+        self.assertEqual((f_val, t_val), ("2026-02-29", ""))
+        self.assertIn("YYYY-MM-DD", err)
+        ok, _f, _t, err = engine.parse_range("2026-11-01", "2026-13-01")
+        self.assertFalse(ok)
+        self.assertIn("YYYY-MM-DD", err)
+
+    def test_batch_label_eight_combinations_matrix(self):
+        cases = [
+            ("", "", False, "all"),
+            ("", "", True, "all-filtered"),
+            ("2026-01-01", "2026-01-31", False, "2026-01-01_2026-01-31"),
+            ("2026-01-01", "2026-01-31", True, "2026-01-01_2026-01-31-filtered"),
+            ("2026-01-01", "", False, "2026-01-01_latest"),
+            ("2026-01-01", "", True, "2026-01-01_latest-filtered"),
+            ("", "2026-01-31", False, "earliest_2026-01-31"),
+            ("", "2026-01-31", True, "earliest_2026-01-31-filtered"),
+        ]
+        for frm, to, hf, want in cases:
+            with self.subTest(frm=frm, to=to, hf=hf):
+                self.assertEqual(engine.batch_label(frm, to, hf), want)
+
+    def test_project_mutex_name_blank_and_kind(self):
+        self.assertEqual(engine._project_mutex_name("", "client"), "")
+        self.assertEqual(engine._project_mutex_name("   ", "weekly"), "")
+        a = engine._project_mutex_name(" D:/demo/./p ", "client")
+        b = engine._project_mutex_name("D:/demo/p", "client")
+        self.assertTrue(a and a == b)
+        self.assertFalse(engine._mutex_open(""))
+
+    def test_lock_status_priority_and_weekly_gate_patchable(self):
+        with mock.patch.object(engine, "_mutex_open", side_effect=lambda n: ".weekly." in n):
+            self.assertEqual(engine.lock_status("D:/proj"), "weekly")
+            msg = engine._weekly_lock_check("D:/proj")
+            self.assertIn("每周增量任务", msg)
+        with mock.patch.object(engine, "_mutex_open", return_value=False):
+            self.assertEqual(engine.lock_status("D:/proj"), "")
+            self.assertEqual(engine._weekly_lock_check("D:/proj"), "")
+        with mock.patch.object(engine, "_mutex_open", side_effect=lambda n: ".client." in n):
+            self.assertEqual(engine.lock_status("D:/proj"), "client")
+
+    def test_project_lock_reentrant_and_patch_weekly_pierces(self):
+        if os.name != "nt":
+            self.skipTest("命名互斥体仅 Windows 生效")
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(engine, "_weekly_lock_check", return_value="weekly 占用"):
+                lk_blocked = engine.ProjectLock(td, "client")
+                try:
+                    self.assertEqual(lk_blocked.acquire(), "weekly 占用")
+                    self.assertFalse(lk_blocked._owned)
+                finally:
+                    lk_blocked.release()
+            with mock.patch.object(engine, "_weekly_lock_check", return_value=""):
+                lk1 = engine.ProjectLock(td, "client")
+                lk2 = engine.ProjectLock(td, "client")
+                try:
+                    self.assertEqual(lk1.acquire(), "")
+                    self.assertTrue(lk1._owned)
+                    self.assertIn("本程序已在跑", lk2.acquire())
+                    lk1.release()
+                    lk1.release()  # 幂等
+                    self.assertNotIn(lk1.name, engine.ProjectLock._held)
+                    self.assertEqual(lk2.acquire(), "")
+                finally:
+                    lk2.release()
+                    lk1.release()
+                self.assertNotIn(lk1.name, engine.ProjectLock._held)
+
+    @unittest.skipIf(os.name != "nt", "CreateMutexW 分支仅 Windows")
+    def test_project_lock_error_already_exists_closes_handle(self):
+        fake_k32 = mock.Mock()
+        fake_k32.CreateMutexW.return_value = 987654
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(engine, "_weekly_lock_check", return_value=""), \
+                mock.patch.object(engine.ctypes, "WinDLL", return_value=fake_k32), \
+                mock.patch.object(engine.ctypes, "set_last_error", lambda v: None), \
+                mock.patch.object(engine.ctypes, "get_last_error", return_value=183):
+            lk = engine.ProjectLock(td, "client")
+            msg = lk.acquire()
+            self.assertIn("另一进程正在操作", msg)
+            self.assertFalse(lk._owned)
+            self.assertIsNone(lk.handle)
+            fake_k32.CloseHandle.assert_called_once_with(987654)
+            lk.release()
+
+    def test_emit_and_say_isolate_bad_callbacks(self):
+        seen = []
+        engine._emit(None, {"x": 1})
+        engine._say(None, "hi")
+        engine._emit(lambda p: (_ for _ in ()).throw(RuntimeError("bad")), {"x": 1})
+        engine._say(lambda t: (_ for _ in ()).throw(RuntimeError("bad")), "hi")
+        engine._emit(seen.append, {"ok": True})
+        engine._say(seen.append, "progress")
+        self.assertEqual(seen, [{"ok": True}, "progress"])
+
+    def test_write_state_oserror_fallback_and_unicode(self):
+        with tempfile.TemporaryDirectory() as td:
+            batch = os.path.join(td, "batch")
+            engine._write_state(batch, {"标题": "合成数据", "n": 0})
+            self.assertEqual(engine.read_state(batch), {"标题": "合成数据", "n": 0})
+            self.assertFalse(os.path.exists(os.path.join(batch, engine.STATE_NAME + ".tmp")))
+            # 传文件路径当目录：拼接后的目标路径无法读取，安全返回 {}
+            self.assertEqual(engine.read_state(os.path.join(batch, engine.STATE_NAME)), {})
+            self.assertEqual(engine.load_concepts(os.path.join(td, "missing")), {})
+            write_text(os.path.join(td, "work", "concepts_merged.json"), "null")
+            self.assertEqual(engine.load_concepts(td), {})
+
+    def test_preflight_patch_parse_range_pierces(self):
+        with mock.patch.object(engine, "parse_range",
+                               return_value=(False, "", "", "patched-range")) as pr:
+            out = engine.preflight("2026-01-01", "")
+            self.assertEqual(out, {"ok": False, "error": "patched-range"})
+            pr.assert_called_once_with("2026-01-01", "")
+
+
+class EngineOrchestrationGateTests(unittest.TestCase):
+    """同步 / 导出 / 续跑 / 转写的锁释放与 fail-closed 门禁（全部 mock，不联网、不起子进程）。"""
+
+    def test_sync_early_gates_and_lock_busy(self):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(config, "load", return_value={}), \
+                mock.patch.object(engine, "status", return_value={"ready": False, "message": "缺 Cookie"}):
+            r = engine.sync(td)
+            self.assertFalse(r["ok"])
+            self.assertIn("缺 Cookie", r["error"])
+
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(config, "load", return_value={}), \
+                mock.patch.object(engine, "status", return_value={"ready": True, "project_dir": td}):
+            r_bad_date = engine.sync(td, frm="2026-13-01")
+            self.assertFalse(r_bad_date["ok"])
+            self.assertIn("YYYY-MM-DD", r_bad_date["error"])
+            r_no_dest = engine.sync("")
+            self.assertFalse(r_no_dest["ok"])
+            self.assertIn("未选择交付目录", r_no_dest["error"])
+            with mock.patch.object(engine, "_weekly_lock_check", return_value="weekly busy"):
+                r_wk = engine.sync(dest=td)
+                self.assertFalse(r_wk["ok"])
+                self.assertEqual(r_wk["error"], "weekly busy")
+
+    def test_sync_releases_lock_when_body_raises(self):
+        events = []
+
+        class FakeLock:
+            def __init__(self, project, kind):
+                events.append(("init", project, kind))
+
+            def acquire(self):
+                events.append("acquire")
+                return ""
+
+            def release(self):
+                events.append("release")
+
+        st = {"ready": True, "project_dir": "D:/fake-proj"}
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(config, "load", return_value={}), \
+                mock.patch.object(engine, "status", return_value=st), \
+                mock.patch.object(engine, "_weekly_lock_check", return_value=""), \
+                mock.patch.object(engine, "ProjectLock", FakeLock), \
+                mock.patch.object(engine, "_sync_locked", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                engine.sync(dest=td)
+        self.assertIn("acquire", events)
+        self.assertEqual(events[-1], "release")
+
+    def test_retry_gate_matrix(self):
+        with tempfile.TemporaryDirectory() as td:
+            batch = os.path.join(td, "b1")
+            os.makedirs(batch)
+            self.assertIn("无法续跑", engine.retry(os.path.join(td, "nope"))["error"])
+            engine._write_state(batch, {"stage": "done"})
+            self.assertIn("无需续跑", engine.retry(batch)["error"])
+            engine._write_state(batch, {"stage": "rebuild", "collect": {"gates_ok": False}})
+            self.assertIn("采集阶段就中止", engine.retry(batch)["error"])
+            engine._write_state(batch, {
+                "stage": "rebuild",
+                "collect": {"gates_ok": True, "account": {"matched": False}},
+            })
+            self.assertIn("账号身份未通过核对", engine.retry(batch)["error"])
+
+    def test_retry_success_path_releases_lock(self):
+        sentinel = {"ok": True, "resumed": True}
+        with tempfile.TemporaryDirectory() as td:
+            batch = os.path.join(td, "b1")
+            engine._write_state(batch, {
+                "stage": "rebuild", "project_dir": td,
+                "collect": {"gates_ok": True, "account": {"matched": True}},
+            })
+            fake_lock = mock.Mock()
+            fake_lock.acquire.return_value = ""
+            with mock.patch.object(config, "load", return_value={}), \
+                    mock.patch.object(engine, "status", return_value={"python_ok": True, "project_dir": td}), \
+                    mock.patch.object(engine, "_weekly_lock_check", return_value=""), \
+                    mock.patch.object(engine, "ProjectLock", return_value=fake_lock), \
+                    mock.patch.object(engine, "_retry_locked", return_value=sentinel) as rl:
+                self.assertEqual(engine.retry(batch), sentinel)
+                rl.assert_called_once()
+            fake_lock.release.assert_called_once_with()
+
+    def test_export_only_offline_and_manifest_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj = os.path.join(td, "proj")
+            dest = os.path.join(td, "out")
+            os.makedirs(proj)
+            fake_manifest_res = {"ok": True, "total": 1, "stats": {"video": {"total": 1}}, "gaps": []}
+            with mock.patch.object(config, "load", return_value={}), \
+                    mock.patch.object(engine, "status", return_value={"project_ok": True, "project_dir": proj, "kb_dir": ""}), \
+                    mock.patch.object(engine, "load_rows", return_value=[{"作品ID": "1"}]), \
+                    mock.patch.object(engine, "load_concepts", return_value={}), \
+                    mock.patch.object(engine.manifest, "build", return_value=fake_manifest_res) as mb:
+                out = engine.export_only(dest, frm="2026-01-01", to="", project_dir=proj)
+                self.assertTrue(out["ok"])
+                self.assertEqual(out["total"], 1)
+                st_on_disk = engine.read_state(out["batch_path"])
+                self.assertEqual(st_on_disk["mode"], "export_only")
+                self.assertEqual(st_on_disk["range"], {"from": "2026-01-01", "to": ""})
+                self.assertEqual(mb.call_args.args[2], "2026-01-01")
+
+            with mock.patch.object(config, "load", return_value={}), \
+                    mock.patch.object(engine, "status", return_value={"project_ok": True, "project_dir": proj, "kb_dir": ""}), \
+                    mock.patch.object(engine, "load_rows", return_value=[]), \
+                    mock.patch.object(engine.manifest, "build", return_value={"ok": False, "error": "合成失败"}):
+                bad = engine.export_only(dest, project_dir=proj)
+                self.assertFalse(bad["ok"])
+                self.assertEqual(bad["error"], "合成失败")
+                self.assertTrue(bad["batch_path"])
+
+    def test_transcribe_missing_writes_and_removes_ids_file(self):
+        released = []
+        seen_ids_path = []
+
+        class FakeLock:
+            def __init__(self, project, kind):
+                pass
+
+            def acquire(self):
+                return ""
+
+            def release(self):
+                released.append(1)
+
+        def fake_run_script(py, script, args, cwd, log, on_line=None, cancel=None):
+            self.assertEqual(len(args), 2)
+            ids_file = args[1]
+            self.assertTrue(os.path.isfile(ids_file))
+            with open(ids_file, encoding="utf-8") as f:
+                seen_ids_path.append(json.load(f))
+            return {"code": 0, "lines": ["done"]}
+
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(config, "load", return_value={}), \
+                    mock.patch.object(engine, "status", return_value={"project_ok": True, "python_ok": True, "project_dir": td, "python": sys.executable}), \
+                    mock.patch.object(engine.detect, "find_transcribe_script", return_value=os.path.join(td, "transcribe_videos.py")), \
+                    mock.patch.object(engine, "_weekly_lock_check", return_value=""), \
+                    mock.patch.object(engine, "ProjectLock", FakeLock), \
+                    mock.patch.object(engine.pipeline, "run_script", side_effect=fake_run_script):
+                out = engine.transcribe_missing(ids=[" 101 ", "", "102"], project_dir=td)
+                self.assertTrue(out["ok"])
+                self.assertEqual(out["count"], 2)
+                ids_path = os.path.join(td, "work", "_client_transcribe_ids.json")
+                self.assertEqual(seen_ids_path, [{"new_ids": ["101", "102"]}])
+                self.assertFalse(os.path.exists(ids_path))
+                self.assertEqual(released, [1])
+
+    def test_run_rebuild_phase_optional_audit_and_kb_skip(self):
+        steps_run = []
+        events = []
+
+        def fake_run(py, script, args, cwd, log, cancel=None):
+            steps_run.append(os.path.basename(script))
+            return {"code": 0, "lines": []}
+
+        with tempfile.TemporaryDirectory() as td:
+            logs = os.path.join(td, "logs")
+            os.makedirs(logs)
+            state_obj = {"logs": {}}
+            with mock.patch.object(engine.pipeline, "run_script", side_effect=fake_run):
+                ok_rb, audit_rc, _lines, intro_rc, err = engine._run_rebuild_phase(
+                    sys.executable, td, logs, False, events.append, None, None,
+                    state_obj, lambda m: {"error": m}, lambda: {"cancelled": True})
+            self.assertTrue(ok_rb)
+            self.assertIsNone(audit_rc)
+            self.assertIsNone(intro_rc)
+            self.assertIsNone(err)
+            self.assertEqual(steps_run, ["make_tables.py"])
+            self.assertIn({"type": "stage", "name": "notes", "state": "skip"}, events)
+            self.assertIn({"type": "stage", "name": "audit", "state": "skip"}, events)
+
+
+class HomepageExtraBoundaryTests(unittest.TestCase):
+    """homepage_monitor 拆分后纯函数、异常恢复、子进程假对象与 patch 穿透补盲。"""
+
+    def test_pure_helpers_edges(self):
+        self.assertIsNone(hm._parse_dt(None))
+        self.assertIsNone(hm._parse_dt("2026/11/09"))
+        self.assertEqual(hm._extract_sec_uid("https://www.douyin.com/user/short"), "")
+        sec24 = "A" * 24
+        self.assertEqual(hm._extract_sec_uid(f"https://www.douyin.com/user/{sec24}?x=1"), sec24)
+        self.assertEqual(hm._sanitize_mark(" .博主_名称. "), "博主_名称")
+        self.assertEqual(hm._sanitize_mark("..."), "")
+        self.assertEqual(hm._sha256_bytes(b""),
+                         "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855")
+        self.assertEqual(hm._earliest_to_timestamp("2026/11/06 12:00"), hm._earliest_to_timestamp("2026-11-06"))
+
+    def test_detect_subdir_mark_token_and_data_ignored(self):
+        with tempfile.TemporaryDirectory() as td:
+            os.makedirs(os.path.join(td, "Data"))
+            self.assertEqual(hm._detect_target_subdir(td, added_files=["Data/x.mp4"]), "")
+            os.makedirs(os.path.join(td, "UID555_旅游_阿甲"))
+            self.assertEqual(hm._detect_target_subdir(td, mark="旅游"), "UID555_旅游_阿甲")
+
+    def test_wait_process_fake_poll_cancel_and_timeout(self):
+        class FakeProc:
+            def __init__(self, poll_values):
+                self.poll_values = list(poll_values)
+                self.terminated = False
+                self.killed = False
+                self.wait_calls = []
+
+            def poll(self):
+                return self.poll_values.pop(0) if self.poll_values else None
+
+            def terminate(self):
+                self.terminated = True
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self, timeout=None):
+                self.wait_calls.append(timeout)
+                return 0
+
+        p_ok = FakeProc([0])
+        with mock.patch.object(hm.time, "sleep", lambda s: None):
+            self.assertEqual(hm._wait_process(p_ok, timeout=5), (0, ""))
+        self.assertFalse(p_ok.terminated)
+
+        cancel = mock.Mock()
+        cancel.is_set.return_value = True
+        p_cancel = FakeProc([None])
+        with mock.patch.object(hm.time, "sleep", lambda s: None):
+            self.assertEqual(hm._wait_process(p_cancel, cancel=cancel, timeout=5), (None, "cancelled"))
+        self.assertTrue(p_cancel.terminated)
+
+        p_timeout = FakeProc([None, None])
+        ticks = iter([0.0, 100.0])
+        with mock.patch.object(hm.time, "sleep", lambda s: None), \
+                mock.patch.object(hm.time, "monotonic", side_effect=lambda: next(ticks)):
+            self.assertEqual(hm._wait_process(p_timeout, timeout=1), (None, "timeout"))
+        self.assertTrue(p_timeout.terminated)
+
+    def test_run_target_early_validation_matrix(self):
+        with tempfile.TemporaryDirectory() as td:
+            r1 = hm.run_target({"id": "t1", "dest": td}, "", sys.executable, "")
+            self.assertFalse(r1["ok"])
+            self.assertEqual(r1["error_code"], "path")
+            self.assertTrue(r1["settings_restored"])
+            proj = os.path.join(td, "proj")
+            os.makedirs(proj)
+            r2 = hm.run_target({"id": "t1", "dest": td}, proj, os.path.join(td, "none.exe"), "")
+            self.assertEqual(r2["error_code"], "path")
+            self.assertIn("解释器", r2["error"])
+            r3 = hm.run_target({"id": "t1", "dest": ""}, proj, sys.executable, "")
+            self.assertEqual(r3["error"], "未设置输出目录")
+            r4 = hm.run_target({"id": "t1", "dest": td}, proj, sys.executable, "")
+            self.assertEqual(r4["error_code"], "cookie")
+            cookie_file = os.path.join(td, "c.txt")
+            write_text(cookie_file, "   ")
+            r5 = hm.run_target({"id": "t1", "dest": td}, proj, sys.executable, cookie_file)
+            self.assertEqual(r5["error_code"], "cookie")
+
+    def _make_fake_project(self, td):
+        proj = os.path.join(td, "proj")
+        settings = os.path.join(proj, "Volume", "settings.json")
+        raw = '{"cookie": "old-placeholder", "download": false}\n'.encode("utf-8")
+        write_bytes(settings, raw)
+        cookie_file = os.path.join(td, "cookie.txt")
+        write_text(cookie_file, "synthetic=1")
+        return proj, settings, raw, cookie_file
+
+    def test_run_target_missing_main_restores_bytes_and_removes_bak(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj, settings, raw, cookie_file = self._make_fake_project(td)
+            target = {"id": "t1", "name": "合成目标", "dest": os.path.join(td, "out"),
+                      "url": "https://www.douyin.com/user/" + "B" * 24}
+            with mock.patch.object(hm.subprocess, "Popen", side_effect=AssertionError("Popen 不应启动")):
+                out = hm.run_target(target, proj, sys.executable, cookie_file)
+            self.assertFalse(out["ok"])
+            self.assertEqual(out["error_code"], "path")
+            self.assertIn("main.py", out["error"])
+            self.assertTrue(out["settings_sha_ok"])
+            with open(settings, "rb") as f:
+                self.assertEqual(f.read(), raw)
+            self.assertFalse(os.path.exists(os.path.join(proj, "Volume", ".settings.json.hp_bak")))
+
+    def test_run_target_write_exception_still_restores_and_no_popen(self):
+        with tempfile.TemporaryDirectory() as td:
+            proj, settings, raw, cookie_file = self._make_fake_project(td)
+            write_text(os.path.join(proj, "main.py"), "# offline placeholder")
+            orig_atomic = hm._atomic_write_bytes
+
+            def flaky_atomic(path, payload):
+                if path == settings and payload != raw:
+                    raise RuntimeError("simulated disk full")
+                return orig_atomic(path, payload)
+
+            target = {"id": "t2", "name": "合成目标2", "dest": os.path.join(td, "out"),
+                      "url": "https://www.douyin.com/user/" + "C" * 24}
+            with mock.patch.object(hm, "_atomic_write_bytes", side_effect=flaky_atomic), \
+                    mock.patch.object(hm.subprocess, "Popen", side_effect=AssertionError("Popen 不应启动")):
+                out = hm.run_target(target, proj, sys.executable, cookie_file)
+            self.assertFalse(out["ok"])
+            self.assertEqual(out["error_code"], "script_error")
+            self.assertIn("simulated disk full", out["error"])
+            self.assertTrue(out["settings_sha_ok"])
+            with open(settings, "rb") as f:
+                self.assertEqual(f.read(), raw)
+            self.assertFalse(os.path.exists(os.path.join(proj, "Volume", ".settings.json.hp_bak")))
+
+    def test_fast_probe_targets_boundaries_and_offline_child(self):
+        sec24 = "D" * 24
+        targets = [{"id": "t1", "url": f"https://www.douyin.com/user/{sec24}"}]
+        self.assertEqual(hm._fast_probe_targets([], "p", sys.executable, "c"), {})
+        self.assertEqual(hm._fast_probe_targets([{"id": "t1", "url": "bad"}], "p", sys.executable, "c"), {})
+        with tempfile.TemporaryDirectory() as td:
+            cookie_file = os.path.join(td, "c.txt")
+            write_text(cookie_file, "synthetic=2")
+            self.assertEqual(hm._fast_probe_targets(targets, td, os.path.join(td, "no.exe"), cookie_file), {})
+            self.assertEqual(hm._fast_probe_targets(targets, td, sys.executable, os.path.join(td, "no_cookie")), {})
+            good_script = (
+                "import sys, json\n"
+                "sys.stdin.read()\n"
+                "print('HP_PROBE_JSON=' + json.dumps({'t1': {'probed': True, 'unseen_count': 0}}), flush=True)\n"
+            )
+            got = hm._fast_probe_targets(targets, td, sys.executable, cookie_file,
+                                         script_override=good_script, timeout_secs=15)
+            self.assertEqual(got, {"t1": {"probed": True, "unseen_count": 0}})
+            noise_script = "import sys\nsys.stdin.read()\nprint('NOT_JSON', flush=True)\n"
+            self.assertEqual(hm._fast_probe_targets(targets, td, sys.executable, cookie_file,
+                                                     script_override=noise_script, timeout_secs=15), {})
+
+    def test_run_all_lock_busy_and_exception_release(self):
+        cfg = {"project_dir": "", "homepage_monitor": {"targets": []}}
+        self.assertFalse(hm.run_all(cfg)["ok"])
+        with tempfile.TemporaryDirectory() as td:
+            tdef = {"id": "t1", "name": "甲", "url": "https://www.douyin.com/user/" + "E" * 24,
+                    "dest": os.path.join(td, "d"), "enabled": True, "schedule": "daily"}
+            cfg = {"project_dir": td, "homepage_monitor": {"targets": [tdef]}}
+            busy_lock = mock.Mock()
+            busy_lock.acquire.return_value = "locked-by-other"
+            with mock.patch.object(engine, "ProjectLock", return_value=busy_lock):
+                r = hm.run_all(cfg)
+            self.assertFalse(r["ok"])
+            self.assertEqual(r["error_code"], "locked")
+
+            ok_lock = mock.Mock()
+            ok_lock.acquire.return_value = ""
+            with mock.patch.object(engine, "ProjectLock", return_value=ok_lock), \
+                    mock.patch.object(hm, "load_state", return_value={"targets": {}}), \
+                    mock.patch.object(hm, "save_state", return_value=None), \
+                    mock.patch.object(detect, "resolve_python", return_value=sys.executable), \
+                    mock.patch.object(hm, "run_target", side_effect=RuntimeError("boom")):
+                with self.assertRaises(RuntimeError):
+                    hm.run_all(cfg)
+            ok_lock.release.assert_called_once_with()
+
+    def test_run_all_fast_probe_skip_and_hook(self):
+        with tempfile.TemporaryDirectory() as td:
+            sec = "F" * 24
+            t1 = {"id": "t1", "name": "甲", "url": f"https://www.douyin.com/user/{sec}",
+                  "dest": os.path.join(td, "d1"), "enabled": True, "schedule": "auto"}
+            t2 = {"id": "t2", "name": "乙", "url": f"https://www.douyin.com/user/{sec}",
+                  "dest": os.path.join(td, "d2"), "enabled": True, "schedule": "auto"}
+            cfg = {"project_dir": td, "homepage_monitor": {"targets": [t1, t2]}}
+            prev = {"targets": {
+                "t1": {"ok": True, "finished_at": hm._now_str(), "no_new_streak": 0},
+                "t2": {"ok": True, "finished_at": hm._now_str(), "no_new_streak": 1},
+            }}
+            ok_lock = mock.Mock()
+            ok_lock.acquire.return_value = ""
+            t2_res = {"ok": True, "id": "t2", "name": "乙", "new_count": 2, "new_files": ["a.mp4", "b.mp4"],
+                      "settings_sha_ok": True, "finished_at": hm._now_str()}
+            with mock.patch.object(engine, "ProjectLock", return_value=ok_lock), \
+                    mock.patch.object(hm, "load_state", return_value=prev), \
+                    mock.patch.object(hm, "save_state", return_value=None), \
+                    mock.patch.object(detect, "resolve_python", return_value=sys.executable), \
+                    mock.patch.object(hm, "_fast_probe_targets", return_value={"t1": {"probed": True, "unseen_count": 0}}), \
+                    mock.patch.object(hm, "run_target", return_value=dict(t2_res)) as rt, \
+                    mock.patch.object(hm, "_run_post_sync_hook", return_value={"ran": False, "ok": True}):
+                out = hm.run_all(cfg)
+            self.assertTrue(out["ok"])
+            self.assertEqual(out["fast_skipped"], 1)
+            self.assertEqual(out["new_total"], 2)
+            self.assertEqual(len(out["results"]), 2)
+            self.assertEqual(rt.call_count, 1)
+            self.assertIn("秒跳过", out["summary"])
+            ok_lock.release.assert_called_once_with()
+
+    def test_homepage_monkeypatch_facade_pierces_submodules(self):
+        with mock.patch.object(hm, "cooldown_hours", return_value=(1, "自定义冷却")):
+            due = hm.compute_due_info({"enabled": True}, {"ok": True, "finished_at": "2026-11-09 00:00:00"},
+                                      now=dt.datetime(2026, 11, 9, 0, 30))
+        self.assertFalse(due["due"])
+        self.assertEqual(due["interval_label"], "自定义冷却")
+
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(hm, "_count_files", return_value=7), \
+                mock.patch.object(hm, "load_state", return_value={}), \
+                mock.patch.object(engine, "lock_status", return_value="client"):
+            cfg = {"project_dir": td, "homepage_monitor": {"targets": [
+                {"id": "t1", "name": "甲", "dest": td, "enabled": True, "schedule": "manual"}]}}
+            out = hm.refresh_counts(cfg)
+        self.assertEqual(out["total_files"], 7)
+        self.assertEqual(out["targets"][0]["file_count"], 7)
+        self.assertEqual(out["lock_holder"], "client")
+
+    def test_refresh_cookie_early_gates_offline(self):
+        self.assertIn("项目目录", hm.refresh_cookie({"project_dir": ""})["error"])
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(detect, "resolve_python", return_value=""):
+            self.assertIn("解释器", hm.refresh_cookie({"project_dir": td})["error"])
+        py_file = os.path.join(td, "fake_python.exe")
+        write_bytes(py_file)
+        with mock.patch.object(detect, "resolve_python", return_value=py_file):
+            out = hm.refresh_cookie({"project_dir": td, "homepage_monitor": {}})
+            self.assertIn("续登脚本", out["error"])
 
 
 if __name__ == "__main__":
