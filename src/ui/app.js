@@ -740,8 +740,8 @@
       const btnOpen = document.createElement("button");
       btnOpen.type = "button";
       btnOpen.className = "hp-icon-btn";
-      btnOpen.title = "以画廊打开（右键在资源管理器打开）";
-      btnOpen.setAttribute("aria-label", "以画廊打开本地目录");
+      btnOpen.title = "浏览文件（右键在资源管理器打开）";
+      btnOpen.setAttribute("aria-label", "浏览文件（右键在资源管理器打开）");
       btnOpen.disabled = !t.dest_exists;
       btnOpen.appendChild(makeHpIcon("open"));
       btnOpen.addEventListener("click", async () => {
@@ -1535,7 +1535,7 @@
   });
   $("btn-hp-gallery").addEventListener("click", async () => {
     const res = await api("/api/homepage/open-gallery", {});
-    if (!res.ok) showModal("无法打开画廊", res.error || "");
+    if (!res.ok) showModal("无法浏览文件", res.error || "");
   });
   $("btn-hp-add").addEventListener("click", () => openTargetModal(null));
   $("btn-hp-pick-dest").addEventListener("click", async () => {

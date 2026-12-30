@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import datetime as dt
 import gzip
 import hashlib
 import html
@@ -111,13 +112,161 @@ MAX_SCAN_ENTRIES = 50000
 BATCH_REPORT_NAME = "导出报告.md"
 ROOT_GROUP_ID = "__root__"
 ROOT_GROUP_NAME = "根目录 / 未分组"
-CONTAINER_DIR_NAMES = {"聊天记录", "chat_records", "chat-packs", "chat_packs"}
-IGNORED_DIR_NAMES = {".git", ".hg", ".svn", "__pycache__", "node_modules", "_thumb_cache"}
+CONTAINER_DIR_NAMES = {"聊天记录", "chat_records", "chat-packs", "chat_packs", "视频作品", "图文作品", "音频作品"}
+IGNORED_DIR_NAMES = {
+    ".git", ".hg", ".svn", "__pycache__", "node_modules", "_thumb_cache",
+    "data", "_flv原件隔离备份", "_原件隔离备份_扩展", "_原件隔离备份_合集",
+}
 IGNORED_FILE_NAMES = {"thumbs.db", "desktop.ini", ".ds_store"}
 RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
 NUM_SUFFIX_RE = re.compile(r"^(.*?)(\d{1,4})$")
 PACK_DIR_RE = re.compile(r"\d{4,}[_-]\d{4}-\d{2}-\d{2}")
 HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+
+# 内容时间戳解析（抖音标准命名 / Snowflake aweme_id / 紧缩时间戳 / 微信导出日期）
+STD_ALBUM_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}\s+\d{2}\.\d{2}\.\d{2})-(图集|实况)-(.+?)(?:_(\d+))?\.([^.]+)$"
+)
+STD_VIDEO_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2}\s+\d{2}\.\d{2}\.\d{2})-视频-(.+?)\.([^.]+)$"
+)
+AWEME_PREFIX_RE = re.compile(r"^(\d{18,19})(.*)$")
+NUM_NAME_RE = re.compile(r"^(\d+)(?:_\d+)?\.([^.]+)$")
+COMPACT_DT14_RE = re.compile(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?!\d)")
+COMPACT_DT12_RE = re.compile(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?!\d)")
+WX_DATE_RE = re.compile(r"(?:^|[_\s-])(\d{4})-(\d{2})-(\d{2})(?:[_\s-]|$)")
+_TS_MIN = dt.datetime(2015, 1, 1).timestamp()
+_TS_MAX = dt.datetime(2035, 1, 1).timestamp()
+
+
+def _valid_ts(ts: float) -> bool:
+    return _TS_MIN <= float(ts) <= _TS_MAX
+
+
+def _snowflake_ts(aweme_id: str):
+    if not aweme_id or not aweme_id.isdigit() or len(aweme_id) < 18:
+        return None
+    try:
+        ts = float(int(aweme_id) >> 32)
+    except ValueError:
+        return None
+    return ts if _valid_ts(ts) else None
+
+
+def _parse_std_dt(text: str):
+    try:
+        d = dt.datetime.strptime(text.strip(), "%Y-%m-%d %H.%M.%S")
+        ts = d.timestamp()
+        return ts if _valid_ts(ts) else None
+    except ValueError:
+        return None
+
+
+def _parse_compact_dt(text: str):
+    m = COMPACT_DT14_RE.search(text or "")
+    if m:
+        try:
+            ts = dt.datetime(
+                int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                int(m.group(4)), int(m.group(5)), int(m.group(6)),
+            ).timestamp()
+            if _valid_ts(ts):
+                return ts
+        except ValueError:
+            pass
+    m = COMPACT_DT12_RE.search(text or "")
+    if m:
+        try:
+            ts = dt.datetime(
+                int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                int(m.group(4)), int(m.group(5)),
+            ).timestamp()
+            if _valid_ts(ts):
+                return ts
+        except ValueError:
+            pass
+    return None
+
+
+def _parse_wx_date(text: str, fallback_mtime: float = 0.0):
+    m = WX_DATE_RE.search(text or "")
+    if not m:
+        return None
+    try:
+        y, mo, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if fallback_mtime and _valid_ts(fallback_mtime):
+            lt = time.localtime(fallback_mtime)
+            d = dt.datetime(y, mo, day, lt.tm_hour, lt.tm_min, lt.tm_sec)
+        else:
+            d = dt.datetime(y, mo, day, 0, 0, 0)
+        ts = d.timestamp()
+        return ts if _valid_ts(ts) else None
+    except (ValueError, OSError, OverflowError):
+        return None
+
+
+def _extract_content_ts(name_or_stem: str, fallback_mtime: float, extra_hint: str = "") -> float:
+    """优先从抖音/微信规范命名提取内容发布/收藏时间戳，否则回退磁盘 mtime。"""
+    for cand in (str(name_or_stem or ""), str(extra_hint or "")):
+        if not cand:
+            continue
+        m_alb = STD_ALBUM_RE.match(cand)
+        if m_alb:
+            ts = _parse_std_dt(m_alb.group(1))
+            if ts is not None:
+                return ts
+        m_vid = STD_VIDEO_RE.match(cand)
+        if m_vid:
+            ts = _parse_std_dt(m_vid.group(1))
+            if ts is not None:
+                return ts
+        m_aw = AWEME_PREFIX_RE.match(os.path.basename(cand))
+        if m_aw:
+            ts = _snowflake_ts(m_aw.group(1))
+            if ts is not None:
+                return ts
+        ts = _parse_compact_dt(cand)
+        if ts is not None:
+            return ts
+    for cand in (str(name_or_stem or ""), str(extra_hint or "")):
+        if not cand:
+            continue
+        ts = _parse_wx_date(cand, fallback_mtime)
+        if ts is not None:
+            return ts
+    return float(fallback_mtime or 0.0)
+
+
+def _natural_frame_key(stem: str):
+    m = re.match(r"^(\d+)$", stem)
+    if m:
+        return (0, int(m.group(1)), stem)
+    m2 = re.search(r"_(\d+)$", stem)
+    if m2:
+        return (0, int(m2.group(1)), stem)
+    nums = re.findall(r"(\d+)", stem)
+    if nums:
+        return (1, int(nums[-1]), stem)
+    return (2, 0, stem.lower())
+
+
+def _is_douyin_album_subdir(dir_name: str, child_dirs: list, child_files: list) -> bool:
+    """判定一个无 index.html 的子目录是否为抖音套图/实况作品目录。"""
+    low = (dir_name or "").lower()
+    if low in CONTAINER_DIR_NAMES or low in IGNORED_DIR_NAMES:
+        return False
+    media_files = [
+        fn for fn in child_files
+        if os.path.splitext(fn)[1].lower() in (IMAGE_EXTS | VIDEO_EXTS)
+    ]
+    if not media_files:
+        return False
+    if AWEME_PREFIX_RE.match(dir_name or ""):
+        return True
+    if child_dirs:
+        return False
+    num_hits = sum(1 for fn in media_files if NUM_NAME_RE.match(fn))
+    return num_hits >= max(1, int(len(media_files) * 0.6))
 
 FO_DELETE = 3
 FOF_SILENT = 0x0004
@@ -351,7 +500,7 @@ def _dir_walk_stats(path: str, root_real: str) -> dict:
     except OSError:
         pass
     for dirpath, dirnames, filenames in os.walk(path, followlinks=False):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in IGNORED_DIR_NAMES]
+        dirnames[:] = [d for d in dirnames if not d.startswith(".") and d.lower() not in IGNORED_DIR_NAMES]
         real_dir = os.path.realpath(dirpath)
         if not _is_within(real_dir, root_real):
             dirnames[:] = []
@@ -549,104 +698,185 @@ class GalleryManager:
             return True
         return False
 
-    def _build_archive(self, sess: dict, dir_abs: str, group_id: str, group_name: str):
+    def _build_pack_item(self, sess: dict, dir_abs: str, group_id: str, group_name: str):
+        """把含顶层 index.html 的目录整合为 chat（微信聊天记录）或 doc/html（独立网页包）内容卡片。"""
         root_real = self._primary_root_for(sess, dir_abs)
         rel_dir = self._rel_of(sess, dir_abs)
+        dir_name = os.path.basename(os.path.normpath(dir_abs))
         st = _safe_stat(dir_abs) or os.stat_result((0,) * 10)
-        common = {
-            "id": "arc-" + hashlib.sha1(rel_dir.encode("utf-8", "surrogatepass")).hexdigest()[:12],
+        index_file = os.path.join(dir_abs, "index.html")
+        is_chat = self._is_chat_pack(dir_abs)
+        subtype = "chat_pack" if is_chat else "html_bundle"
+        total_size = 0
+        att_count = 0
+        max_mtime = st.st_mtime
+        cover = ""
+        for dirpath, dirnames, filenames in os.walk(dir_abs, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d.lower() not in IGNORED_DIR_NAMES]
+            for fn in filenames:
+                full = os.path.join(dirpath, fn)
+                real_full = os.path.realpath(full)
+                if not _is_within(real_full, root_real):
+                    continue
+                stf = _safe_stat(real_full)
+                if stf is None:
+                    continue
+                total_size += stf.st_size
+                if stf.st_mtime > max_mtime:
+                    max_mtime = stf.st_mtime
+                rel_f = self._rel_of(sess, real_full)
+                if fn.lower() == "index.html":
+                    continue
+                att_count += 1
+                if not cover and os.path.splitext(fn)[1].lower() in IMAGE_EXTS:
+                    cover = rel_f
+        title = dir_name
+        try:
+            with open(index_file, "rb") as f:
+                raw_head = f.read(65536)
+            txt = raw_head.decode("utf-8", "ignore")
+            mt = HTML_TITLE_RE.search(txt)
+            if mt and html.unescape(mt.group(1)).strip():
+                title = html.unescape(mt.group(1)).strip()[:120]
+        except OSError:
+            pass
+        entry_path = f"{rel_dir}/index.html" if rel_dir else "index.html"
+        content_ts = _extract_content_ts(dir_name, max_mtime, extra_hint=title)
+        item = {
+            "id": ("chat-" if is_chat else "html-") + hashlib.sha1(rel_dir.encode("utf-8", "surrogatepass")).hexdigest()[:12],
             "_watchDir": dir_abs,
-            "kind": "archive",
-            "name": os.path.basename(os.path.normpath(dir_abs)),
+            "kind": "chat" if is_chat else "doc",
+            "archiveSubtype": subtype,
+            "name": dir_name,
+            "title": title,
             "path": rel_dir,
+            "entry": entry_path,
+            "entryPath": entry_path,
+            "attachmentCount": att_count,
+            "size": total_size,
+            "totalSize": total_size,
+            "mtime": content_ts,
+            "fileMtime": max_mtime,
+            "mtimeText": _fmt_mtime(content_ts),
+            "cover": cover,
             "group": group_id,
             "groupName": group_name,
             "thumbOnly": False,
             "statusBadge": "",
+            "previewable": True,
         }
-        index_file = os.path.join(dir_abs, "index.html")
-        if os.path.isfile(index_file):
-            subtype = "chat_pack" if self._is_chat_pack(dir_abs) else "html_bundle"
-            total_size = 0
-            att_count = 0
-            max_mtime = st.st_mtime
-            cover = ""
-            for dirpath, dirnames, filenames in os.walk(dir_abs, followlinks=False):
-                dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-                for fn in filenames:
-                    full = os.path.join(dirpath, fn)
-                    real_full = os.path.realpath(full)
-                    if not _is_within(real_full, root_real):
-                        continue
-                    stf = _safe_stat(real_full)
-                    if stf is None:
-                        continue
-                    total_size += stf.st_size
-                    if stf.st_mtime > max_mtime:
-                        max_mtime = stf.st_mtime
-                    rel_f = self._rel_of(sess, real_full)
-                    if dirpath == dir_abs and fn.lower() == "index.html":
-                        continue
-                    if fn.lower() == "index.html":
-                        continue
-                    att_count += 1
-                    if not cover and os.path.splitext(fn)[1].lower() in IMAGE_EXTS:
-                        cover = rel_f
-            title = os.path.basename(os.path.normpath(dir_abs))
-            try:
-                with open(index_file, "rb") as f:
-                    raw_head = f.read(65536)
-                txt = raw_head.decode("utf-8", "ignore")
-                mt = HTML_TITLE_RE.search(txt)
-                if mt and html.unescape(mt.group(1)).strip():
-                    title = html.unescape(mt.group(1)).strip()[:120]
-            except OSError:
-                pass
-            entry_path = f"{rel_dir}/index.html" if rel_dir else "index.html"
-            common.update({
-                "archiveSubtype": subtype,
-                "title": title,
-                "entry": entry_path,
-                "entryPath": entry_path,
-                "attachmentCount": att_count,
-                "size": total_size,
-                "totalSize": total_size,
-                "mtime": max_mtime,
-                "mtimeText": _fmt_mtime(max_mtime),
-                "cover": cover,
-                "previewable": True,
-            })
-            return common
+        if not is_chat:
+            item["docCategory"] = "html"
+            item["ext"] = "html"
+            item["browserPlayable"] = False
+        return item
 
-        stats = _dir_walk_stats(dir_abs, root_real)
-        covers = []
-        for c in stats["covers"]:
-            # _dir_walk_stats 以主根生成相对路径；非主根时重新换算
-            abs_c = c if os.path.isabs(c) else os.path.join(root_real, c.replace("/", os.sep))
-            if os.path.isfile(abs_c):
-                try:
-                    covers.append(self._rel_of(sess, abs_c))
-                except GalleryError:
-                    continue
-        mtime = stats["mtime"]
-        common.update({
-            "archiveSubtype": "folder",
-            "title": os.path.basename(os.path.normpath(dir_abs)),
-            "entry": "",
-            "entryPath": "",
-            "itemCount": stats["itemCount"],
-            "childCount": stats["childCount"],
-            "fileCount": stats["fileCount"],
-            "attachmentCount": stats["fileCount"],
-            "size": stats["size"],
-            "totalSize": stats["size"],
-            "mtime": mtime,
-            "mtimeText": _fmt_mtime(mtime),
-            "covers": covers[:4],
-            "cover": covers[0] if covers else "",
-            "previewable": False,
-        })
-        return common
+    def _build_album_or_live_from_subdir(self, sess: dict, dir_abs: str, files: list,
+                                         group_id: str, group_name: str):
+        """把抖音套图/实况子目录聚合成一条 album 或 live 内容卡片。"""
+        root_real = self._primary_root_for(sess, dir_abs)
+        dir_name = os.path.basename(os.path.normpath(dir_abs))
+        rel_dir = self._rel_of(sess, dir_abs)
+        grouped = {}
+        order = []
+        max_mtime = 0.0
+        total_size = 0
+        any_thumb = False
+        for fn in files:
+            full = os.path.join(dir_abs, fn)
+            real_f = os.path.realpath(full)
+            if not _is_within(real_f, root_real):
+                continue
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in (IMAGE_EXTS | VIDEO_EXTS):
+                continue
+            stf = _safe_stat(real_f)
+            if stf is None:
+                continue
+            stem = os.path.splitext(fn)[0]
+            rel_p = self._rel_of(sess, real_f)
+            th = "_缩略" in stem or "_缩略图" in rel_p
+            any_thumb = any_thumb or th
+            total_size += stf.st_size
+            max_mtime = max(max_mtime, stf.st_mtime)
+            m_num = re.match(r"^(\d+)(?:_\d+)?$", stem)
+            fkey = f"n:{int(m_num.group(1))}" if m_num else f"s:{stem.lower()}"
+            if fkey not in grouped:
+                grouped[fkey] = {"img": None, "vid": None, "sort": _natural_frame_key(stem)}
+                order.append(fkey)
+            slot = grouped[fkey]
+            entry = {"path": rel_p, "name": fn, "size": stf.st_size, "mtime": stf.st_mtime, "thumbOnly": th, "ext": ext.lstrip(".")}
+            if ext in IMAGE_EXTS and slot["img"] is None:
+                slot["img"] = entry
+            elif ext in VIDEO_EXTS and slot["vid"] is None:
+                slot["vid"] = entry
+        if not grouped:
+            return None
+        order.sort(key=lambda k: grouped[k]["sort"])
+        frame_items = []
+        has_img = False
+        has_vid = False
+        cover = ""
+        first_video = ""
+        for k in order:
+            slot = grouped[k]
+            img_e, vid_e = slot["img"], slot["vid"]
+            if img_e and vid_e:
+                has_img = has_vid = True
+                if not cover:
+                    cover = img_e["path"]
+                if not first_video:
+                    first_video = vid_e["path"]
+                frame_items.append({
+                    "path": img_e["path"], "videoPath": vid_e["path"],
+                    "name": img_e["name"], "size": img_e["size"] + vid_e["size"],
+                    "mtime": max(img_e["mtime"], vid_e["mtime"]),
+                    "thumbOnly": img_e["thumbOnly"], "isLive": True,
+                })
+            elif img_e:
+                has_img = True
+                if not cover:
+                    cover = img_e["path"]
+                frame_items.append(img_e)
+            elif vid_e:
+                has_vid = True
+                if not first_video:
+                    first_video = vid_e["path"]
+                frame_items.append(vid_e)
+        if not frame_items:
+            return None
+        kind = "live" if (has_vid and has_img) else ("video" if has_vid and not has_img else "album")
+        m_aw = AWEME_PREFIX_RE.match(dir_name)
+        aweme_id = m_aw.group(1) if m_aw else ""
+        raw_title = m_aw.group(2).strip(" -_") if m_aw else dir_name
+        title = raw_title or (f"图集 {aweme_id[-6:]}" if aweme_id else dir_name)
+        content_ts = _extract_content_ts(dir_name, max_mtime)
+        item = {
+            "id": ("live-" if kind == "live" else "alb-") + hashlib.sha1(rel_dir.encode("utf-8", "surrogatepass")).hexdigest()[:12],
+            "_watchDir": dir_abs,
+            "kind": kind,
+            "name": f"{title} ({len(frame_items)} 帧)" if len(frame_items) > 1 else title,
+            "title": title,
+            "path": cover or first_video or rel_dir,
+            "cover": cover,
+            "items": frame_items,
+            "count": len(frame_items),
+            "size": total_size,
+            "mtime": content_ts,
+            "fileMtime": max_mtime,
+            "mtimeText": _fmt_mtime(content_ts),
+            "group": group_id,
+            "groupName": group_name,
+            "thumbOnly": any_thumb,
+            "statusBadge": "仅缩略" if any_thumb else "",
+            "previewable": True,
+            "browserPlayable": True,
+        }
+        if first_video:
+            item["videoPath"] = first_video
+        if aweme_id:
+            item["awemeId"] = aweme_id
+        return item
 
     def _primary_root_for(self, sess: dict, abs_path: str) -> str:
         for r in sess["roots"]:
@@ -659,7 +889,7 @@ class GalleryManager:
         root_real = self._primary_root_for(sess, dir_abs)
         is_top_scan = group_id is None
         raw_files = []
-        archives = []
+        special_items = []
         budget = [0]
 
         def visit(cur_dir, cur_group_id, cur_group_name, depth):
@@ -684,7 +914,7 @@ class GalleryManager:
                 except OSError:
                     continue
                 if is_dir:
-                    if name in IGNORED_DIR_NAMES:
+                    if name.lower() in IGNORED_DIR_NAMES:
                         continue
                     real_d = os.path.realpath(full)
                     if not _is_within(real_d, root_real):
@@ -704,20 +934,28 @@ class GalleryManager:
                     if stf is None:
                         continue
                     raw_files.append((real_f, gid, gname))
-            if not recursive:
-                for d_full, d_name in dirs:
-                    gid = cur_group_id or d_name
-                    archives.append(self._build_archive(sess, d_full, gid, cur_group_name or d_name))
-                return
             for d_full, d_name in dirs:
                 gid = cur_group_id if cur_group_id is not None else d_name
                 gname = cur_group_name if cur_group_id is not None else d_name
-                # 顶层分组目录与「聊天记录」容器目录深入收集；其余子目录收敛为可钻取文件夹卡片
-                top_level_dir = depth == 0 and is_top_scan
-                if d_name in CONTAINER_DIR_NAMES or top_level_dir:
+                # 含 index.html 的复合包：微信聊天记录（chat）或独立网页包（doc/html）
+                if os.path.isfile(os.path.join(d_full, "index.html")):
+                    special_items.append(self._build_pack_item(sess, d_full, gid, gname))
+                    continue
+                # 抖音套图 / 实况作品子目录直接聚合为单张内容卡
+                try:
+                    sub_entries = list(os.scandir(d_full))
+                    child_dirs = [e.name for e in sub_entries if e.is_dir(follow_symlinks=False) and not e.name.startswith(".") and e.name.lower() not in IGNORED_DIR_NAMES]
+                    child_files = [e.name for e in sub_entries if e.is_file(follow_symlinks=False) and not e.name.startswith(".") and e.name.lower() not in IGNORED_FILE_NAMES]
+                except OSError:
+                    child_dirs, child_files = [], []
+                if _is_douyin_album_subdir(d_name, child_dirs, child_files):
+                    alb_item = self._build_album_or_live_from_subdir(sess, d_full, sorted(child_files), gid, gname)
+                    if alb_item is not None:
+                        special_items.append(alb_item)
+                        continue
+                # 普通子目录全部递归平铺，不生成「档案夹」卡片
+                if recursive:
                     visit(d_full, gid, gname, depth + 1)
-                else:
-                    archives.append(self._build_archive(sess, d_full, gid, gname))
 
         if recursive:
             visit(dir_abs, None if is_top_scan else group_id, None if is_top_scan else group_name, 0)
@@ -725,7 +963,7 @@ class GalleryManager:
             visit(dir_abs, group_id, group_name, 0)
 
         file_items = self._normalize_files(sess, raw_files)
-        combined = file_items + archives
+        combined = file_items + special_items
         if watch is not None:
             for it in combined:
                 wd = it.pop("_watchDir", None)
@@ -737,11 +975,98 @@ class GalleryManager:
         return combined
 
     def _normalize_files(self, sess: dict, raw_files: list) -> list:
-        # 1) 同目录同 stem 的图+短视频配对为 live
-        by_dir_stem = {}
         used = set()
         items = []
 
+        # 0) 抖音标准平铺图集 / 实况聚合（YYYY-MM-DD HH.MM.SS-图集|实况-标题_N.ext）
+        std_groups = {}
+        for idx, t in enumerate(raw_files):
+            p = t[0]
+            fname = os.path.basename(p)
+            m_alb = STD_ALBUM_RE.match(fname)
+            if not m_alb:
+                continue
+            ext = os.path.splitext(fname)[1].lower()
+            if ext not in (IMAGE_EXTS | VIDEO_EXTS):
+                continue
+            dt_str, typ, body, num_s, _ext_s = m_alb.groups()
+            gkey = (os.path.dirname(p), dt_str, typ, body)
+            std_groups.setdefault(gkey, []).append((idx, t, int(num_s) if num_s else 0, ext, fname))
+        for (dpath, dt_str, typ, body), lst in std_groups.items():
+            grouped = {}
+            order = []
+            total_size = 0
+            max_mtime = 0.0
+            any_thumb = False
+            for idx_u, tup, num_i, ext, fname in lst:
+                fp, gid, gname = tup
+                stf = _safe_stat(fp) or os.stat_result((0,) * 10)
+                rp = self._rel_of(sess, fp)
+                stem = os.path.splitext(fname)[0]
+                th = "_缩略" in stem or "_缩略图" in rp
+                any_thumb = any_thumb or th
+                total_size += stf.st_size
+                max_mtime = max(max_mtime, stf.st_mtime)
+                used.add(idx_u)
+                fkey = f"n:{num_i}" if num_i else f"s:{stem.lower()}"
+                if fkey not in grouped:
+                    grouped[fkey] = {"img": None, "vid": None, "sort": (0, num_i, fname) if num_i else _natural_frame_key(stem)}
+                    order.append(fkey)
+                entry = {"path": rp, "name": fname, "size": stf.st_size, "mtime": stf.st_mtime, "thumbOnly": th, "ext": ext.lstrip(".")}
+                if ext in IMAGE_EXTS and grouped[fkey]["img"] is None:
+                    grouped[fkey]["img"] = entry
+                elif ext in VIDEO_EXTS and grouped[fkey]["vid"] is None:
+                    grouped[fkey]["vid"] = entry
+            order.sort(key=lambda k: grouped[k]["sort"])
+            frames = []
+            cover = ""
+            first_video = ""
+            has_img = has_vid = False
+            for k in order:
+                im_e, vi_e = grouped[k]["img"], grouped[k]["vid"]
+                if im_e and vi_e:
+                    has_img = has_vid = True
+                    cover = cover or im_e["path"]
+                    first_video = first_video or vi_e["path"]
+                    frames.append({"path": im_e["path"], "videoPath": vi_e["path"], "name": im_e["name"], "size": im_e["size"] + vi_e["size"], "mtime": max(im_e["mtime"], vi_e["mtime"]), "thumbOnly": im_e["thumbOnly"], "isLive": True})
+                elif im_e:
+                    has_img = True
+                    cover = cover or im_e["path"]
+                    frames.append(im_e)
+                elif vi_e:
+                    has_vid = True
+                    first_video = first_video or vi_e["path"]
+                    frames.append(vi_e)
+            if not frames:
+                continue
+            kind = "live" if (typ == "实况" or (has_vid and has_img)) else ("video" if has_vid and not has_img else "album")
+            content_ts = _parse_std_dt(dt_str) or max_mtime
+            gid0, gname0 = lst[0][1][1], lst[0][1][2]
+            item = {
+                "id": ("live-" if kind == "live" else "alb-") + hashlib.sha1((dpath + ":" + dt_str + ":" + body).encode("utf-8", "surrogatepass")).hexdigest()[:12],
+                "kind": kind,
+                "name": f"{body} ({len(frames)} 帧)" if len(frames) > 1 else body,
+                "title": body,
+                "path": cover or first_video,
+                "cover": cover,
+                "items": frames,
+                "count": len(frames),
+                "size": total_size,
+                "mtime": content_ts,
+                "fileMtime": max_mtime,
+                "mtimeText": _fmt_mtime(content_ts),
+                "group": gid0,
+                "groupName": gname0,
+                "thumbOnly": any_thumb,
+                "statusBadge": "仅缩略" if any_thumb else "",
+                "previewable": True,
+                "browserPlayable": True,
+            }
+            if first_video:
+                item["videoPath"] = first_video
+            items.append(item)
+
+        # 1) 同目录同 stem 的图+短视频配对为 live
         def make_live(img_t, vid_t):
             img_p, gid, gname = img_t[0], img_t[1], img_t[2]
             vid_p = vid_t[0]
@@ -752,7 +1077,8 @@ class GalleryManager:
             ext_i = os.path.splitext(img_p)[1].lower()
             ext_v = os.path.splitext(vid_p)[1].lower()
             thumb = "_缩略" in os.path.splitext(os.path.basename(img_p))[0] or "_缩略图" in rel_i
-            mtime = max(st_i.st_mtime, st_v.st_mtime)
+            file_mt = max(st_i.st_mtime, st_v.st_mtime)
+            content_ts = _extract_content_ts(os.path.basename(img_p), file_mt, extra_hint=os.path.basename(os.path.dirname(img_p)))
             items.append({
                 "id": "it-" + hashlib.sha1(("live:" + rel_i).encode("utf-8")).hexdigest()[:12],
                 "kind": "live",
@@ -763,8 +1089,9 @@ class GalleryManager:
                 "ext": ext_i.lstrip("."),
                 "videoExt": ext_v.lstrip("."),
                 "size": st_i.st_size + st_v.st_size,
-                "mtime": mtime,
-                "mtimeText": _fmt_mtime(mtime),
+                "mtime": content_ts,
+                "fileMtime": file_mt,
+                "mtimeText": _fmt_mtime(content_ts),
                 "group": gid,
                 "groupName": gname,
                 "thumbOnly": thumb,
@@ -775,6 +1102,8 @@ class GalleryManager:
 
         groups_ds = {}
         for idx, t in enumerate(raw_files):
+            if idx in used:
+                continue
             p = t[0]
             key = (os.path.dirname(p), os.path.splitext(os.path.basename(p))[0].lower())
             groups_ds.setdefault(key, []).append((idx, t))
@@ -838,6 +1167,7 @@ class GalleryManager:
             gid0 = lst_sorted[0][1][1]
             gname0 = lst_sorted[0][1][2]
             display_name = label if label != "__digits__" else (os.path.basename(dpath) or "图集")
+            content_ts = _extract_content_ts(display_name, max_mtime, extra_hint=file_dicts[0]["name"])
             items.append({
                 "id": "alb-" + hashlib.sha1(("album:" + dpath + label).encode("utf-8")).hexdigest()[:12],
                 "kind": "album",
@@ -848,8 +1178,9 @@ class GalleryManager:
                 "items": file_dicts,
                 "count": len(file_dicts),
                 "size": total_size,
-                "mtime": max_mtime,
-                "mtimeText": _fmt_mtime(max_mtime),
+                "mtime": content_ts,
+                "fileMtime": max_mtime,
+                "mtimeText": _fmt_mtime(content_ts),
                 "group": gid0,
                 "groupName": gname0,
                 "thumbOnly": any_thumb,
@@ -869,7 +1200,8 @@ class GalleryManager:
             ext = dot_ext.lower()
             rel_p = self._rel_of(sess, p)
             thumb = "_缩略" in stem or "_缩略图" in rel_p
-            mtime = stf.st_mtime
+            file_mt = stf.st_mtime
+            content_ts = _extract_content_ts(fname, file_mt, extra_hint=os.path.basename(os.path.dirname(p)))
             base = {
                 "id": "it-" + hashlib.sha1(rel_p.encode("utf-8", "surrogatepass")).hexdigest()[:12],
                 "name": fname,
@@ -877,8 +1209,9 @@ class GalleryManager:
                 "path": rel_p,
                 "ext": ext.lstrip("."),
                 "size": stf.st_size,
-                "mtime": mtime,
-                "mtimeText": _fmt_mtime(mtime),
+                "mtime": content_ts,
+                "fileMtime": file_mt,
+                "mtimeText": _fmt_mtime(content_ts),
                 "group": gid,
                 "groupName": gname,
                 "thumbOnly": thumb,
@@ -931,7 +1264,7 @@ class GalleryManager:
                 continue
             try:
                 if ent.is_dir(follow_symlinks=False):
-                    if ent.name in IGNORED_DIR_NAMES:
+                    if ent.name.lower() in IGNORED_DIR_NAMES:
                         continue
                     real_d = os.path.realpath(ent.path)
                     if not _is_within(real_d, r):
@@ -1046,11 +1379,33 @@ class GalleryManager:
             g_abs = self.resolve_path(sid, grp_key, allow_root=is_index_group, must_exist=True)
             g_name = os.path.basename(os.path.normpath(g_abs)) if is_index_group else (os.path.basename(grp_key) or grp_key)
             items = self._scan_directory_items(sess, g_abs, recursive=True, group_id=grp_key, group_name=g_name, watch=watched_dirs)
+        elif len(sess["roots"]) > 1:
+            # 多根会话默认「全部」视图：合并全部根目录并递归平铺
+            items = []
+            for idx, r_dir in enumerate(sess["roots"]):
+                g_name = os.path.basename(os.path.normpath(r_dir)) or f"目录 {idx + 1}"
+                watched_dirs.append(r_dir)
+                items.extend(self._scan_directory_items(sess, r_dir, recursive=True, group_id=f"@{idx}", group_name=g_name, watch=watched_dirs))
         else:
             items = self._scan_directory_items(sess, base_dir, recursive=True, group_id=None, group_name="", watch=watched_dirs)
 
-        # 根目录分组单独视图时也返回完整分组列表
+        # 默认严格按内容时间戳倒序排列
+        items.sort(key=lambda x: (float(x.get("mtime") or 0.0), str(x.get("name") or "")), reverse=True)
+
+        # 根目录分组单独视图时也返回完整分组列表；全量视图同步各分组最新内容时间
         groups = self._build_groups(sess)
+        if not clean_sub and not grp_key:
+            g_max_mt = {}
+            for it in items:
+                gid = it.get("group")
+                mt = float(it.get("mtime") or 0.0)
+                if gid and mt > g_max_mt.get(gid, 0.0):
+                    g_max_mt[gid] = mt
+            for g in groups:
+                if g["id"] in g_max_mt:
+                    g["mtime"] = g_max_mt[g["id"]]
+                    g["mtimeText"] = _fmt_mtime(g["mtime"])
+
         # 面包屑补齐根节点标识
         crumb_list = [{"name": sess["title"], "path": ""}] + breadcrumbs
         report = None
@@ -1068,13 +1423,15 @@ class GalleryManager:
             if sess["profile"] == "auto":
                 active_profile = "wechat"
 
-        counts = {"all": len(items), "image": 0, "album": 0, "live": 0, "video": 0, "audio": 0, "doc": 0, "archive": 0}
+        counts = {"all": len(items), "image": 0, "album": 0, "photo": 0, "live": 0, "video": 0, "audio": 0, "doc": 0, "chat": 0, "archive": 0}
         total_size = 0
         for it in items:
             k = it.get("kind")
             if k in counts:
                 counts[k] += 1
             total_size += int(it.get("size") or 0)
+        counts["photo"] = counts["image"] + counts["album"]
+        counts["archive"] = counts["chat"]
 
         payload = {
             "ok": True,

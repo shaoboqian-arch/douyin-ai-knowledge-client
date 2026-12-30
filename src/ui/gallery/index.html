@@ -755,7 +755,7 @@ audio.th-audio { width: 100%; }
 
   async function loadIndex(force) {
     if (!SID) {
-      showEmpty("缺少会话参数，请从主程序重新打开画廊", false);
+      showEmpty("缺少会话参数，请从主程序重新点击「浏览文件」打开", false);
       return;
     }
     state.loading = true;
@@ -846,9 +846,8 @@ audio.th-audio { width: 100%; }
   function renderBreadcrumbs() {
     const nav = $("breadcrumbs");
     nav.innerHTML = "";
-    const crumbs = (state.data && state.data.breadcrumbs) || [{ name: state.data ? state.data.title : "根目录", path: "" }];
-    const list = crumbs.slice();
-    if (!state.subpath && state.group) {
+    const list = [{ name: (state.data && state.data.title) || "浏览文件", path: "" }];
+    if (state.group) {
       const g = ((state.data && state.data.groups) || []).find((x) => x.id === state.group);
       list.push({ name: g ? g.name : state.group, path: "__group__" });
     }
@@ -858,17 +857,7 @@ audio.th-audio { width: 100%; }
       btn.type = "button";
       btn.addEventListener("click", () => {
         if (c.path === "__group__") return;
-        if (c.path === "") {
-          if (state.subpath || state.group) selectGroup("", "");
-          return;
-        }
-        if (state.subpath) {
-          state.subpath = c.path;
-          state.kind = "all";
-          loadIndex(false);
-        } else {
-          selectGroup("", c.path);
-        }
+        if (state.group) selectGroup("", "");
       });
       nav.appendChild(btn);
     });
@@ -876,14 +865,15 @@ audio.th-audio { width: 100%; }
 
   function availableKindChips() {
     const c = (state.data && state.data.counts) || {};
+    const photoCount = c.photo != null ? c.photo : ((c.image || 0) + (c.album || 0));
+    const chatCount = c.chat != null ? c.chat : (c.archive || 0);
     const list = [{ key: "all", label: "全部", count: state.data ? c.all : 0 }];
-    if (c.image > 0) list.push({ key: "image", label: "图片", count: c.image });
-    if (c.album > 0) list.push({ key: "album", label: "套图", count: c.album });
-    if (c.live > 0) list.push({ key: "live", label: "实况", count: c.live });
     if (c.video > 0) list.push({ key: "video", label: "视频", count: c.video });
+    if (photoCount > 0) list.push({ key: "photo", label: "图文", count: photoCount });
+    if (c.live > 0) list.push({ key: "live", label: "实况", count: c.live });
     if (c.audio > 0) list.push({ key: "audio", label: "音频", count: c.audio });
-    if (c.doc > 0) list.push({ key: "doc", label: "文件", count: c.doc });
-    if (c.archive > 0) list.push({ key: "archive", label: "档案夹", count: c.archive });
+    if (c.doc > 0) list.push({ key: "doc", label: "文档", count: c.doc });
+    if (chatCount > 0) list.push({ key: "chat", label: "聊天记录", count: chatCount });
     if (state.stars.size > 0) list.push({ key: "star", label: "星标", count: state.items.filter((it) => state.stars.has(it.path)).length });
     return list;
   }
@@ -911,6 +901,8 @@ audio.th-audio { width: 100%; }
   function computeFiltered() {
     let list = state.items.slice();
     if (state.kind === "star") list = list.filter((it) => state.stars.has(it.path));
+    else if (state.kind === "photo") list = list.filter((it) => it.kind === "image" || it.kind === "album");
+    else if (state.kind === "chat") list = list.filter((it) => it.kind === "chat" || it.kind === "archive");
     else if (state.kind !== "all") list = list.filter((it) => it.kind === state.kind);
     const words = state.keyword.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length) {
@@ -937,14 +929,14 @@ audio.th-audio { width: 100%; }
     const grid = $("grid");
     grid.innerHTML = "";
 
-    const labelMap = { all: "全部", image: "图片", album: "套图", live: "实况", video: "视频", audio: "音频", doc: "文件", archive: "档案夹", star: "星标" };
-    $("viewSummary").textContent = `${labelMap[state.kind] || state.kind} · ${filtered.length} 项` + (state.kind !== "all" || state.keyword ? `（目录共 ${state.items.length} 项）` : "");
+    const labelMap = { all: "全部", video: "视频", photo: "图文", image: "图片", album: "套图", live: "实况", audio: "音频", doc: "文档", chat: "聊天记录", star: "星标" };
+    $("viewSummary").textContent = `${labelMap[state.kind] || state.kind} · ${filtered.length} 项` + (state.kind !== "all" || state.keyword ? `（共 ${state.items.length} 项）` : "");
     const totalBytes = filtered.reduce((acc, it) => acc + Number(it.size || 0), 0);
     $("viewSize").textContent = formatSize(totalBytes);
 
     if (!filtered.length) {
       const hasFilter = state.kind !== "all" || !!state.keyword.trim();
-      showEmpty(hasFilter ? "没有符合当前筛选条件的内容" : "此目录暂无文件或子目录", hasFilter);
+      showEmpty(hasFilter ? "没有符合当前筛选条件的内容" : "暂无可浏览的文件", hasFilter);
       return;
     }
     grid.classList.remove("hidden");
@@ -994,21 +986,14 @@ audio.th-audio { width: 100%; }
     starBtn.addEventListener("click", (ev) => toggleStar(it.path, ev));
     acts.appendChild(starBtn);
 
-    if (it.kind !== "folder") {
-      const openBtn = el("button", "card-act");
-      openBtn.type = "button"; openBtn.innerHTML = ICONS.openExt; openBtn.title = "用系统默认程序打开";
-      openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); openNativePath(it.kind === "archive" ? (it.entryPath || it.path) : it.path); });
-      acts.appendChild(openBtn);
-      const revBtn = el("button", "card-act");
-      revBtn.type = "button"; revBtn.innerHTML = ICONS.target; revBtn.title = "在资源管理器中定位";
-      revBtn.addEventListener("click", (ev) => { ev.stopPropagation(); revealPath(it.path); });
-      acts.appendChild(revBtn);
-    } else {
-      const revBtn = el("button", "card-act");
-      revBtn.type = "button"; revBtn.innerHTML = ICONS.target; revBtn.title = "在资源管理器中定位此文件夹";
-      revBtn.addEventListener("click", (ev) => { ev.stopPropagation(); revealPath(it.path); });
-      acts.appendChild(revBtn);
-    }
+    const openBtn = el("button", "card-act");
+    openBtn.type = "button"; openBtn.innerHTML = ICONS.openExt; openBtn.title = "用系统默认程序打开";
+    openBtn.addEventListener("click", (ev) => { ev.stopPropagation(); openNativePath(openTargetFor(it)); });
+    acts.appendChild(openBtn);
+    const revBtn = el("button", "card-act");
+    revBtn.type = "button"; revBtn.innerHTML = ICONS.target; revBtn.title = "在资源管理器中定位";
+    revBtn.addEventListener("click", (ev) => { ev.stopPropagation(); revealPath(it.path); });
+    acts.appendChild(revBtn);
     const trBtn = el("button", "card-act danger");
     trBtn.type = "button"; trBtn.innerHTML = ICONS.trash; trBtn.title = "移入回收站";
     trBtn.addEventListener("click", (ev) => { ev.stopPropagation(); requestTrash([it]); });
@@ -1028,8 +1013,8 @@ audio.th-audio { width: 100%; }
       box.appendChild(fallback);
       box.appendChild(img);
       const badges = el("div", "badge-stack");
-      if (it.kind === "album") badges.appendChild(el("span", "badge-pill", `套图 ${it.count || (it.items || []).length}`));
-      if (it.kind === "live") badges.appendChild(el("span", "badge-pill live", "LIVE 实况"));
+      if (it.kind === "album") badges.appendChild(el("span", "badge-pill", `图文 ${it.count || (it.items || []).length}`));
+      if (it.kind === "live") badges.appendChild(el("span", "badge-pill live", (Array.isArray(it.items) && it.items.length > 1) ? `实况 ${it.items.length}` : "实况"));
       if (it.thumbOnly) badges.appendChild(el("span", "badge-pill warn", "仅缩略"));
       box.appendChild(badges);
       card.appendChild(box);
@@ -1082,53 +1067,31 @@ audio.th-audio { width: 100%; }
       row.appendChild(el("span", "", formatSize(it.size)));
       cover.appendChild(row);
       card.appendChild(cover);
-    } else if (it.kind === "archive") {
-      if (it.archiveSubtype === "folder") {
-        const covers = Array.isArray(it.covers) ? it.covers.slice(0, 4) : [];
-        const m = el("div", "folder-mosaic" + (covers.length === 1 ? " mosaic-single" : ""));
-        if (covers.length) {
-          covers.forEach((cp) => {
-            const im = el("img");
-            im.loading = "lazy"; im.alt = "";
-            im.addEventListener("error", () => { im.style.visibility = "hidden"; });
-            im.src = thumbUrl(cp, 360);
-            m.appendChild(im);
-          });
-        } else {
-          m.classList.add("mosaic-single");
-          const empty = el("div", "mosaic-empty");
-          empty.innerHTML = ICONS.folderBig;
-          m.appendChild(empty);
-        }
-        card.appendChild(m);
-      } else {
-        const box = el("div", "archive-cover");
-        if (it.cover) {
-          const bg = el("img", "arc-bg-img");
-          bg.alt = ""; bg.loading = "lazy";
-          bg.src = thumbUrl(it.cover, 240);
-          bg.addEventListener("error", () => bg.remove());
-          box.appendChild(bg);
-        }
-        const ico = el("div", "arc-ico");
-        ico.innerHTML = it.archiveSubtype === "chat_pack" ? ICONS.bubble : ICONS.page;
-        box.appendChild(ico);
-        const side = el("div", "arc-side");
-        side.appendChild(el("div", "arc-big", it.archiveSubtype === "chat_pack" ? "聊天记录档案" : "网页档案包"));
-        side.appendChild(el("div", "arc-meta", `内含附件 ${it.attachmentCount || 0} · ${formatSize(it.size)}`));
-        box.appendChild(side);
-        card.appendChild(box);
+    } else if (it.kind === "chat" || it.kind === "archive") {
+      const box = el("div", "archive-cover");
+      if (it.cover) {
+        const bg = el("img", "arc-bg-img");
+        bg.alt = ""; bg.loading = "lazy";
+        bg.src = thumbUrl(it.cover, 240);
+        bg.addEventListener("error", () => bg.remove());
+        box.appendChild(bg);
       }
+      const ico = el("div", "arc-ico");
+      ico.innerHTML = ICONS.bubble;
+      box.appendChild(ico);
+      const side = el("div", "arc-side");
+      side.appendChild(el("div", "arc-big", "聊天记录"));
+      side.appendChild(el("div", "arc-meta", `内含附件 ${it.attachmentCount || 0} · ${formatSize(it.size)}`));
+      box.appendChild(side);
+      card.appendChild(box);
     }
 
     const body = el("div", "mcard-body");
-    const titleText = (it.kind === "archive" || it.kind === "album") ? (it.title || it.name) : (it.name || "");
+    const titleText = (it.kind === "chat" || it.kind === "archive" || it.kind === "album" || (it.kind === "live" && Array.isArray(it.items) && it.items.length > 1) || (it.kind === "doc" && it.entryPath)) ? (it.title || it.name) : (it.name || "");
     body.appendChild(el("div", "mcard-title", titleText));
     const meta = el("div", "mcard-meta");
     const dateText = formatDate(it.mtime, it.mtimeText);
-    meta.appendChild(el("span", "tnum", it.kind === "archive" && it.archiveSubtype === "folder"
-      ? `直属 ${it.itemCount || 0} · ${it.fileCount || 0} 文件`
-      : `${dateText}`));
+    meta.appendChild(el("span", "tnum", `${dateText}`));
     if (it.groupName && !state.group) {
       meta.appendChild(el("span", "g-tag", it.groupName));
     } else {
@@ -1140,7 +1103,7 @@ audio.th-audio { width: 100%; }
       const q = el("div", "doc-quick");
       const bOpen = el("button", "", "默认程序打开");
       bOpen.type = "button";
-      bOpen.addEventListener("click", (ev) => { ev.stopPropagation(); openNativePath(it.path); });
+      bOpen.addEventListener("click", (ev) => { ev.stopPropagation(); openNativePath(openTargetFor(it)); });
       const bRev = el("button", "", "定位");
       bRev.type = "button";
       bRev.addEventListener("click", (ev) => { ev.stopPropagation(); revealPath(it.path); });
@@ -1157,18 +1120,7 @@ audio.th-audio { width: 100%; }
   }
 
   function activateItem(it, _idx) {
-    if (it.kind === "archive" && it.archiveSubtype === "folder") {
-      state.subpath = it.path;
-      state.group = "";
-      state.kind = "all";
-      state.keyword = "";
-      $("keywordInput").value = "";
-      try { history.pushState({ group: state.group, subpath: state.subpath }, ""); } catch (_) {}
-      $("contentScroll").scrollTop = 0;
-      loadIndex(false);
-      return;
-    }
-    const previewableList = state.filtered.filter((x) => !(x.kind === "archive" && x.archiveSubtype === "folder"));
+    const previewableList = state.filtered.slice();
     let idx = previewableList.findIndex((x) => x.id === it.id);
     if (idx < 0) { previewableList.splice(0, previewableList.length, it); idx = 0; }
     openTheater(previewableList, idx);
@@ -1319,12 +1271,49 @@ audio.th-audio { width: 100%; }
     $("thAlbumPos").hidden = true;
 
     if (it.kind === "live") {
-      setTheaterVisibility({ nav: multi, zoom: false, rate: true, mode: false, copy: false, trash: true, reveal: true });
-      const v = el("video", "th-video");
-      v.src = fileUrl(it.videoPath || it.path);
-      v.poster = fileUrl(it.path);
-      v.controls = true; v.autoplay = true; v.loop = true; v.playsInline = true;
-      bodyAppendVideo(v, it);
+      const hasMulti = Array.isArray(it.items) && it.items.length > 0;
+      const curFrame = hasMulti ? it.items[Math.min(t.albumIdx, it.items.length - 1)] : null;
+      const vidPath = curFrame ? curFrame.videoPath : (it.videoPath || "");
+      const imgPath = curFrame ? curFrame.path : it.path;
+      if (vidPath) {
+        setTheaterVisibility({ nav: multi, zoom: false, rate: true, mode: false, copy: false, trash: true, reveal: true });
+        const v = el("video", "th-video");
+        v.src = fileUrl(vidPath);
+        if (imgPath && imgPath !== vidPath) v.poster = fileUrl(imgPath);
+        v.controls = true; v.autoplay = true; v.loop = true; v.playsInline = true;
+        bodyAppendVideo(v, it);
+      } else {
+        setTheaterVisibility({ nav: multi, zoom: true, rate: false, mode: false, copy: false, trash: true, reveal: true });
+        const stage = el("div", "th-stage");
+        const img = el("img", "th-img");
+        img.alt = it.name || "";
+        img.src = fileUrl(imgPath);
+        bindStagePan(stage, img);
+        stage.appendChild(img);
+        $("thBody").appendChild(stage);
+        applyImageTransform();
+      }
+      if (hasMulti && it.items.length > 1) {
+        const strip = $("thStrip");
+        strip.classList.remove("hidden");
+        strip.innerHTML = "";
+        it.items.forEach((f, i) => {
+          const b = el("button", i === t.albumIdx ? "active" : "");
+          b.type = "button";
+          const im = el("img");
+          im.src = thumbUrl(f.path, 120); im.alt = "";
+          b.appendChild(im);
+          b.addEventListener("click", () => {
+            t.albumIdx = i; t.zoom = 1; t.panX = 0; t.panY = 0;
+            renderTheater();
+          });
+          strip.appendChild(b);
+        });
+        const activeBtn = strip.querySelector("button.active");
+        if (activeBtn && activeBtn.scrollIntoView) activeBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
+        $("thAlbumPos").hidden = false;
+        $("thAlbumPos").textContent = `${t.albumIdx + 1} / ${it.items.length}`;
+      }
       return;
     }
     if (it.kind === "video") {
@@ -1348,7 +1337,7 @@ audio.th-audio { width: 100%; }
       $("thBody").appendChild(panel);
       return;
     }
-    if (it.kind === "archive") {
+    if (it.kind === "chat" || it.kind === "archive") {
       setTheaterVisibility({ nav: multi, zoom: false, rate: false, mode: false, copy: false, trash: true, reveal: true });
       const frame = el("iframe", "th-frame");
       frame.src = rawUrl(it.entryPath || `${it.path}/index.html`);
@@ -1383,13 +1372,14 @@ audio.th-audio { width: 100%; }
       return;
     }
     if (cat === "html") {
+      const targetHtml = it.entryPath || it.path;
       setTheaterVisibility({ nav: multi, zoom: false, rate: false, mode: true, copy: state.theater.mode === "source", trash: true, reveal: true });
       $("thModeBtn").textContent = state.theater.mode === "source" ? "网页预览" : "查看源码";
       if (state.theater.mode === "source") {
-        loadTextView(it, false);
+        loadTextView({ ...it, path: targetHtml }, false);
       } else {
         const f = el("iframe", "th-frame");
-        f.src = rawUrl(it.path);
+        f.src = rawUrl(targetHtml);
         f.setAttribute("sandbox", "allow-scripts allow-popups");
         $("thBody").appendChild(f);
       }
@@ -1576,7 +1566,7 @@ audio.th-audio { width: 100%; }
   }
 
   function openTargetFor(it) {
-    if (it.kind === "archive" && it.entryPath) return it.entryPath;
+    if ((it.kind === "chat" || it.kind === "archive" || it.kind === "doc") && it.entryPath) return it.entryPath;
     return it.path;
   }
   async function openNativePath(p) {
