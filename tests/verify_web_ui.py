@@ -29,8 +29,13 @@ def main():
         assert needle in app_css, f"app.css missing {needle}"
     with open(os.path.join(ROOT, "src", "ui", "index.html"), "r", encoding="utf-8") as hf:
         index_html = hf.read()
-    for needle in ("cat-dist-section", "report-live-banner", "btn-report-patch", "gap-wrap"):
+    for needle in ("cat-dist-section", "report-live-banner", "btn-report-close",
+                   "btn-gaps-close", "btn-cat-filter", "input-keyword", "cat-filter-pop",
+                   "export-tip-pop", "gap-wrap", "phase-row", "state-countdown"):
         assert needle in index_html, f"index.html missing {needle}"
+    assert "btn-dot" not in index_html, "action buttons should not carry status green dot"
+    assert "btn-report-copy" not in index_html and "btn-report-patch" not in index_html, "bottom report buttons should be removed"
+    assert "btn-gaps-copy" not in index_html and "btn-gaps-work" not in index_html, "secondary gaps modal buttons should be removed"
 
     srv, port, tok, _ctrl = web_ui.create_server()
     t = threading.Thread(target=srv.serve_forever, daemon=True)

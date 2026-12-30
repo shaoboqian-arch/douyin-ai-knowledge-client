@@ -21,11 +21,14 @@
     gapsCache: null,
     mcpOpen: false,
     editingTargetId: "",
-    reportMarkdown: "",
+    reportModalOpen: false,
     catTab: "all",
+    filterCategories: [],
     expandedAiCats: new Set(),
     lastCatSig: "",
     lastHpSig: "",
+    transientId: "",
+    transientTimer: null,
   };
 
   function postHost(msg) {
@@ -88,6 +91,9 @@
       }
     }
     hideSurface($("calendar-pop"));
+    hideSurface($("cat-filter-pop"));
+    const cbtn = $("btn-cat-filter");
+    if (cbtn) cbtn.setAttribute("aria-expanded", "false");
 
     const isFav = name === "main";
     const isHp = name === "homepage";
@@ -114,7 +120,14 @@
       if (document.activeElement !== $("input-dest")) $("input-dest").value = d.dest || "";
       if (document.activeElement !== $("input-from")) $("input-from").value = d.frm || "";
       if (document.activeElement !== $("input-to")) $("input-to").value = d.to || "";
+      if (document.activeElement !== $("input-keyword")) $("input-keyword").value = d.keyword || "";
+      if ($("cat-filter-pop").hidden) {
+        state.filterCategories = Array.isArray(d.categories) ? d.categories.slice() : [];
+      }
     }
+    renderCatFilterTrigger();
+    const kwClear = $("btn-keyword-clear");
+    if (kwClear) kwClear.hidden = !$("input-keyword").value.trim();
 
     const rh = $("range-hint");
     rh.textContent = d.range_hint || "";
@@ -181,8 +194,41 @@
     }
 
     const stEl = $("state-btn");
-    stEl.textContent = d.state_text || "";
-    stEl.className = "state-text num-hero" + (d.state_level ? ` tone-${d.state_level}` : "");
+    const cdWrap = $("state-countdown");
+    const cdArc = $("state-countdown-arc");
+    const tn = d.transient_notice;
+    if (tn && Number(tn.remaining_ms || 0) > 0) {
+      stEl.textContent = tn.text || "";
+      stEl.className = "state-text num-hero" + (tn.level ? ` tone-${tn.level}` : " tone-err");
+      if (cdWrap && cdArc) {
+        cdWrap.hidden = false;
+        if (tn.id !== state.transientId) {
+          state.transientId = tn.id;
+          clearTimeout(state.transientTimer);
+          const dur = Math.max(200, Number(tn.duration_ms || 5000));
+          const rem = Math.max(0, Math.min(dur, Number(tn.remaining_ms || dur)));
+          cdArc.classList.remove("is-draining");
+          cdArc.style.animationDuration = `${dur}ms`;
+          cdArc.style.animationDelay = `-${dur - rem}ms`;
+          void cdArc.getBoundingClientRect();
+          cdArc.classList.add("is-draining");
+          state.transientTimer = setTimeout(() => {
+            state.transientId = "";
+            pollOnce();
+          }, rem + 60);
+        }
+      }
+    } else {
+      if (state.transientId) {
+        state.transientId = "";
+        clearTimeout(state.transientTimer);
+        state.transientTimer = null;
+      }
+      if (cdWrap) cdWrap.hidden = true;
+      if (cdArc) cdArc.classList.remove("is-draining");
+      stEl.textContent = d.state_text || "";
+      stEl.className = "state-text num-hero" + (d.state_level ? ` tone-${d.state_level}` : "");
+    }
     $("info-btn").hidden = !d.env_message;
     $("btn-report").hidden = !d.has_report;
     $("btn-retry").hidden = !(d.retry_visible && d.has_folder && !d.busy);
@@ -191,6 +237,9 @@
     $("panel").hidden = !d.panel_visible;
     if (d.panel_visible) {
       const modes = d.phase_modes || {};
+      const hasFailedPhase = Object.values(modes).some((m) => m === "failed");
+      const phaseRow = $("phase-row");
+      if (phaseRow) phaseRow.hidden = !(d.busy || hasFailedPhase);
       document.querySelectorAll(".phase-pill").forEach((el) => {
         const m = modes[el.dataset.phase] || "pending";
         el.classList.toggle("is-done", m === "done");
@@ -510,11 +559,9 @@
     $("hp-prog-wrap").hidden = !hp.busy;
 
     const runBtn = $("btn-hp-run-all");
-    const runDot = $("btn-hp-run-dot");
     const runLabel = $("btn-hp-run-label");
     const dueCount = Number(hp.due_count || 0);
     runLabel.textContent = hp.busy ? "停止" : (dueCount > 0 ? `巡检到期 (${dueCount})` : "全量巡检");
-    runDot.hidden = Boolean(hp.busy);
     runBtn.classList.toggle("danger-pill", Boolean(hp.busy));
     runBtn.classList.toggle("btn-key", !hp.busy);
     runBtn.disabled = false;
@@ -738,17 +785,173 @@
     setTimeout(poll, delay);
   }
 
+  function formatFilterCatLabel(token) {
+    const s = String(token || "");
+    if (s.startsWith("ai:")) return s.slice(3) || "未分类";
+    if (s.startsWith("other:")) return s.slice(6) || "未分类";
+    if (s === "pending") return "待分类";
+    return s;
+  }
+
+  function renderCatFilterTrigger() {
+    const btn = $("btn-cat-filter");
+    const lbl = $("cat-filter-label");
+    const clr = $("btn-cat-filter-clear");
+    if (!btn || !lbl) return;
+    const sel = state.filterCategories || [];
+    if (!sel.length) {
+      lbl.textContent = "不限";
+      btn.classList.add("is-empty");
+      btn.classList.remove("has-clear");
+      btn.title = "点击筛选类别（可单选或多选）";
+      if (clr) clr.hidden = true;
+    } else {
+      const names = sel.map(formatFilterCatLabel);
+      lbl.textContent = names.length <= 2 ? names.join("、") : `${names.slice(0, 2).join("、")} 等 ${names.length} 项`;
+      btn.classList.remove("is-empty");
+      btn.classList.add("has-clear");
+      btn.title = names.join("、");
+      if (clr) clr.hidden = false;
+    }
+    const cnt = $("cat-filter-count");
+    if (cnt) cnt.textContent = sel.length ? `已选 ${sel.length} 项` : "未筛选";
+  }
+
+  function renderCatFilterPop() {
+    const body = $("cat-filter-body");
+    if (!body) return;
+    const prevScroll = body.scrollTop;
+    body.textContent = "";
+    const tree = (state.data && state.data.category_tree) || null;
+    const aiGroups = (tree && tree.ai && Array.isArray(tree.ai.groups)) ? tree.ai.groups : [];
+    const otherSubs = (tree && tree.other && Array.isArray(tree.other.subs)) ? tree.other.subs : [];
+    const pendingCnt = Number((tree && tree.pending) || 0);
+    if (!aiGroups.length && !otherSubs.length && !pendingCnt) {
+      const emp = document.createElement("div");
+      emp.className = "cat-pop-empty";
+      emp.textContent = "暂无类别数据，先执行一次「刷新数据」或「全仓同步」。";
+      body.appendChild(emp);
+      return;
+    }
+
+    const toggleToken = (token) => {
+      const cur = new Set(state.filterCategories || []);
+      if (cur.has(token)) cur.delete(token);
+      else cur.add(token);
+      state.filterCategories = Array.from(cur);
+      renderCatFilterTrigger();
+      renderCatFilterPop();
+      scheduleRangeCheck();
+    };
+
+    const addGroup = (title, items, isAi) => {
+      if (!items.length) return;
+      const g = document.createElement("div");
+      g.className = "cat-pop-group";
+      const head = document.createElement("div");
+      head.className = "cat-pop-group-head";
+      const lbl = document.createElement("span");
+      lbl.className = "cat-pop-group-label" + (isAi ? " is-ai" : "");
+      lbl.textContent = title;
+      const act = document.createElement("button");
+      act.type = "button";
+      act.className = "cat-pop-group-act";
+      const tokens = items.map((x) => x.token);
+      const allSelected = tokens.every((tk) => state.filterCategories.includes(tk));
+      act.textContent = allSelected ? "清空" : "全选";
+      act.addEventListener("click", () => {
+        const cur = new Set(state.filterCategories || []);
+        if (allSelected) tokens.forEach((tk) => cur.delete(tk));
+        else tokens.forEach((tk) => cur.add(tk));
+        state.filterCategories = Array.from(cur);
+        renderCatFilterTrigger();
+        renderCatFilterPop();
+        scheduleRangeCheck();
+      });
+      head.appendChild(lbl);
+      head.appendChild(act);
+      g.appendChild(head);
+
+      const grid = document.createElement("div");
+      grid.className = "cat-pop-grid";
+      for (const it of items) {
+        const checked = state.filterCategories.includes(it.token);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cat-pop-opt" + (isAi ? " is-ai" : "") + (checked ? " is-checked" : "");
+        btn.setAttribute("aria-pressed", String(checked));
+        const nm = document.createElement("span");
+        nm.className = "cat-pop-opt-name";
+        nm.textContent = it.name;
+        const cnt = document.createElement("span");
+        cnt.className = "cat-pop-opt-cnt num-hero";
+        cnt.textContent = fmt(it.count);
+        btn.appendChild(nm);
+        btn.appendChild(cnt);
+        btn.addEventListener("click", () => toggleToken(it.token));
+        grid.appendChild(btn);
+      }
+      g.appendChild(grid);
+      body.appendChild(g);
+    };
+
+    addGroup("AI 笔记（大类）", aiGroups.map((x) => ({
+      token: `ai:${x.name}`,
+      name: x.name,
+      count: Number(x.count || 0),
+    })), true);
+    addGroup("其他收藏（子类）", otherSubs.map((x) => ({
+      token: `other:${x.name}`,
+      name: x.name,
+      count: Number(x.count || 0),
+    })), false);
+    if (pendingCnt > 0) {
+      addGroup("未分类", [{ token: "pending", name: "待分类", count: pendingCnt }], false);
+    }
+    body.scrollTop = prevScroll;
+  }
+
+  function closeCatFilterPop() {
+    const pop = $("cat-filter-pop");
+    if (pop) hideSurface(pop);
+    const btn = $("btn-cat-filter");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+
+  function openCatFilterPop() {
+    const pop = $("cat-filter-pop");
+    const anchor = $("btn-cat-filter");
+    if (!pop || !anchor) return;
+    if (!pop.hidden) { closeCatFilterPop(); return; }
+    hideSurface($("calendar-pop"));
+    renderCatFilterPop();
+    const rect = anchor.getBoundingClientRect();
+    const popW = 396;
+    pop.style.left = `${Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left))}px`;
+    pop.style.top = `${Math.min(window.innerHeight - 330, rect.bottom + 6)}px`;
+    pop.hidden = false;
+    anchor.setAttribute("aria-expanded", "true");
+  }
+
   function scheduleRangeCheck() {
     state.dirtyFields = true;
     clearTimeout(state.rangeTimer);
     state.rangeTimer = setTimeout(async () => {
-      await api("/api/range-check", {
+      const res = await api("/api/range-check", {
         frm: $("input-from").value.trim(),
         to: $("input-to").value.trim(),
+        categories: state.filterCategories || [],
+        keyword: $("input-keyword").value.trim(),
       });
-      state.dirtyFields = false;
-      pollOnce();
-    }, 350);
+      if (res && res.ok) {
+        state.dirtyFields = false;
+        pollOnce();
+      } else {
+        const rh = $("range-hint");
+        rh.textContent = (res && res.error) || "日期格式：YYYY-MM-DD";
+        rh.className = "range-hint num-hero tone-warn";
+      }
+    }, 300);
   }
 
   async function loadSettings() {
@@ -828,6 +1031,9 @@
       b.addEventListener("click", () => {
         if (state.calTarget) { $(state.calTarget).value = iso; scheduleRangeCheck(); }
         hideSurface($("calendar-pop"));
+    hideSurface($("cat-filter-pop"));
+    const cbtn = $("btn-cat-filter");
+    if (cbtn) cbtn.setAttribute("aria-expanded", "false");
       });
       grid.appendChild(b);
     }
@@ -875,6 +1081,37 @@
   $("input-dest").addEventListener("input", () => { state.dirtyFields = true; });
   $("input-from").addEventListener("input", scheduleRangeCheck);
   $("input-to").addEventListener("input", scheduleRangeCheck);
+  $("input-keyword").addEventListener("input", () => {
+    const clr = $("btn-keyword-clear");
+    if (clr) clr.hidden = !$("input-keyword").value.trim();
+    scheduleRangeCheck();
+  });
+  $("btn-keyword-clear").addEventListener("click", () => {
+    $("input-keyword").value = "";
+    $("btn-keyword-clear").hidden = true;
+    scheduleRangeCheck();
+  });
+  $("btn-cat-filter").addEventListener("click", (e) => {
+    e.stopPropagation();
+    openCatFilterPop();
+  });
+  $("btn-cat-filter-clear").addEventListener("click", (e) => {
+    e.stopPropagation();
+    state.filterCategories = [];
+    renderCatFilterTrigger();
+    if (!$("cat-filter-pop").hidden) renderCatFilterPop();
+    scheduleRangeCheck();
+  });
+  $("cat-filter-pop").addEventListener("click", (e) => {
+    e.stopPropagation();
+  });
+  $("cat-filter-reset").addEventListener("click", () => {
+    state.filterCategories = [];
+    renderCatFilterTrigger();
+    renderCatFilterPop();
+    scheduleRangeCheck();
+  });
+  $("cat-filter-done").addEventListener("click", closeCatFilterPop);
   $("btn-browse").addEventListener("click", async () => {
     const p = await pickFolder("选择导出目录", $("input-dest").value.trim());
     if (p) { $("input-dest").value = p; state.dirtyFields = true; }
@@ -893,6 +1130,8 @@
       dest: $("input-dest").value.trim(),
       frm: $("input-from").value.trim(),
       to: $("input-to").value.trim(),
+      categories: state.filterCategories || [],
+      keyword: $("input-keyword").value.trim(),
       incremental: Boolean(incremental),
     };
     const res = await api("/api/sync", payload);
@@ -916,12 +1155,19 @@
       dest: $("input-dest").value.trim(),
       frm: $("input-from").value.trim(),
       to: $("input-to").value.trim(),
+      categories: state.filterCategories || [],
+      keyword: $("input-keyword").value.trim(),
     });
     if (!res.ok) showModal("无法导出", res.error || "");
     else { state.dirtyFields = false; pollOnce(); }
   });
   $("btn-refresh").addEventListener("click", async () => {
-    await api("/api/refresh", { frm: $("input-from").value.trim(), to: $("input-to").value.trim() });
+    await api("/api/refresh", {
+      frm: $("input-from").value.trim(),
+      to: $("input-to").value.trim(),
+      categories: state.filterCategories || [],
+      keyword: $("input-keyword").value.trim(),
+    });
     pollOnce();
   });
   $("btn-retry").addEventListener("click", async () => {
@@ -948,8 +1194,6 @@
 
   function closeReportModal() {
     hideSurface($("report-mask"));
-    $("report-copy-hint").textContent = "";
-    $("report-copy-hint").className = "form-hint report-copy-hint";
   }
 
   function openReportModal(report, markdown, live) {
@@ -1029,9 +1273,6 @@
     } else {
       banner.hidden = true;
     }
-
-    const patchBtn = $("btn-report-patch");
-    if (patchBtn) patchBtn.hidden = !(liveGap !== null && liveGap > 0);
 
     const kpiBox = $("report-kpis");
     kpiBox.textContent = "";
@@ -1120,9 +1361,6 @@
       }
     }
 
-    state.reportMarkdown = markdown || rows.map((r) => `- ${r["环节"] || ""}：${r["结果"] || ""}`).join("\n");
-    $("report-copy-hint").textContent = "";
-    $("report-copy-hint").className = "form-hint report-copy-hint";
     $("report-mask").hidden = false;
   }
 
@@ -1134,15 +1372,7 @@
       showModal("入库报告", "本批次暂无入库报告。");
     }
   });
-  $("btn-report-patch").addEventListener("click", () => {
-    closeReportModal();
-    openGapsModal();
-  });
   $("btn-report-close").addEventListener("click", closeReportModal);
-  $("btn-report-copy").addEventListener("click", () => {
-    if (!state.reportMarkdown) return;
-    copyText(state.reportMarkdown, $("report-copy-hint"), "已复制 Markdown 报告");
-  });
   $("report-mask").addEventListener("click", (e) => {
     if (e.target === $("report-mask")) closeReportModal();
   });
@@ -1166,9 +1396,10 @@
     });
   });
   $("btn-gaps-close").addEventListener("click", () => { hideSurface($("gaps-mask")); });
+  $("gaps-mask").addEventListener("click", (e) => {
+    if (e.target === $("gaps-mask")) hideSurface($("gaps-mask"));
+  });
   $("btn-gaps-ai").addEventListener("click", () => copyText((state.gapsCache && state.gapsCache.ai_prompt) || "", $("gaps-tr-status"), "已复制 AI 补齐指令"));
-  $("btn-gaps-copy").addEventListener("click", () => copyText((state.gapsCache && state.gapsCache.text) || "", $("gaps-tr-status"), "已复制待加工清单"));
-  $("btn-gaps-work").addEventListener("click", () => api("/api/open-work", {}));
   $("btn-gaps-tr").addEventListener("click", async () => {
     const res = await api("/api/transcribe", {});
     $("gaps-tr-status").textContent = res.ok ? "已启动缺失视频转写…" : (res.error || "");
@@ -1318,22 +1549,31 @@
   $("cal-clear").addEventListener("click", () => {
     if (state.calTarget) { $(state.calTarget).value = ""; scheduleRangeCheck(); }
     hideSurface($("calendar-pop"));
+    hideSurface($("cat-filter-pop"));
+    const cbtn = $("btn-cat-filter");
+    if (cbtn) cbtn.setAttribute("aria-expanded", "false");
   });
   $("cal-today").addEventListener("click", () => {
     const d = new Date();
     const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     if (state.calTarget) { $(state.calTarget).value = iso; scheduleRangeCheck(); }
     hideSurface($("calendar-pop"));
+    hideSurface($("cat-filter-pop"));
+    const cbtn = $("btn-cat-filter");
+    if (cbtn) cbtn.setAttribute("aria-expanded", "false");
   });
   document.addEventListener("click", (e) => {
     const pop = $("calendar-pop");
     if (!pop.hidden && !pop.contains(e.target) && !e.target.closest(".cal-trigger")) hideSurface(pop);
+    const cpop = $("cat-filter-pop");
+    if (cpop && !cpop.hidden && !cpop.contains(e.target) && !e.target.closest("#btn-cat-filter")) closeCatFilterPop();
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (!$("hp-modal-mask").hidden) hideSurface($("hp-modal-mask"));
       else if (!$("modal-mask").hidden) hideSurface($("modal-mask"));
       else if (!$("gaps-mask").hidden) hideSurface($("gaps-mask"));
+      else if ($("cat-filter-pop") && !$("cat-filter-pop").hidden) closeCatFilterPop();
       else if (!$("calendar-pop").hidden) hideSurface($("calendar-pop"));
       else if (state.view === "settings") switchView("main");
     }

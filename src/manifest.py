@@ -108,6 +108,96 @@ def in_range(row, frm="", to=""):
     return True
 
 
+def normalize_categories(categories):
+    """规范化类别筛选列表：支持 None/list/tuple/逗号分隔字符串，去重保序。"""
+    if not categories:
+        return []
+    if isinstance(categories, str):
+        raw = [x.strip() for x in categories.replace("，", ",").split(",")]
+    elif isinstance(categories, (list, tuple, set)):
+        raw = [str(x or "").strip() for x in categories]
+    else:
+        return []
+    out, seen = [], set()
+    for item in raw:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def normalize_keyword(keyword):
+    return str(keyword or "").strip()
+
+
+def format_category_label(token):
+    t = str(token or "").strip()
+    if t.startswith("ai:"):
+        return t[3:] or "未分类"
+    if t.startswith("other:"):
+        return t[6:] or "未分类"
+    if t == "pending":
+        return "待分类"
+    return t
+
+
+def row_category_token(row, sub_name="", transcript=""):
+    ai = str(row.get("AI相关") or "").strip()
+    if ai == AI_YES:
+        cat = str(row.get("AI类别") or "").strip() or "未分类"
+        return f"ai:{cat}"
+    if ai == "否":
+        sn = sub_name if sub_name else subcat.classify(row, transcript)["子类别"]
+        return f"other:{sn}"
+    return "pending"
+
+
+def matches_filters(row, frm="", to="", categories=None, keyword="",
+                    transcript="", concepts=None, sub_name=None):
+    """日期、类别分布（单/多选）、关键词（空格多词 AND）联合匹配。"""
+    if not in_range(row, frm, to):
+        return False
+    ai = str(row.get("AI相关") or "").strip()
+    cats = normalize_categories(categories)
+    if cats:
+        cat_set = set(cats)
+        if ai == AI_YES:
+            ai_cat = str(row.get("AI类别") or "").strip() or "未分类"
+            matched = (f"ai:{ai_cat}" in cat_set) or (ai_cat in cat_set)
+        elif ai == "否":
+            sn = sub_name if sub_name is not None else subcat.classify(row, transcript)["子类别"]
+            matched = (f"other:{sn}" in cat_set) or (sn in cat_set)
+        else:
+            matched = ("pending" in cat_set) or ("待分类" in cat_set)
+        if not matched:
+            return False
+    kw = normalize_keyword(keyword)
+    if kw:
+        terms = [t.lower() for t in kw.split() if t.strip()]
+        if terms:
+            if sub_name is not None:
+                sn = sub_name
+            elif ai in (AI_YES, "否"):
+                sn = subcat.classify(row, transcript)["子类别"]
+            else:
+                sn = ""
+            haystack = " ".join([
+                str(row.get("标题/文案") or ""),
+                str(row.get("作者") or ""),
+                str(row.get("收藏夹") or ""),
+                str(row.get("AI类别") or ""),
+                str(sn or ""),
+                str(row.get("内容介绍") or ""),
+                str(row.get("核心内容归纳") or ""),
+                " ".join(str(c) for c in (concepts or [])),
+                str(row.get("概念") or ""),
+                str(transcript or ""),
+            ]).lower()
+            if not all(term in haystack for term in terms):
+                return False
+    return True
+
+
 def _group_of(row):
     ai = str(row.get("AI相关") or "").strip()
     if ai == AI_YES:
@@ -205,7 +295,7 @@ def _unique_path(path, used):
 
 
 def build(rows, batch_dir, frm="", to="", transcripts_dir="", concepts_map=None,
-          on_item=None, on_gap=None, on_plan=None):
+          on_item=None, on_gap=None, on_plan=None, categories=None, keyword=""):
     """写出整批交付。rows 为 rows_merged.json 的列表。"""
     batch_dir = os.path.abspath(batch_dir)
     # 只允许「本工具自己的过程文件」预先存在（日志目录 / 状态文件），
@@ -218,7 +308,42 @@ def build(rows, batch_dir, frm="", to="", transcripts_dir="", concepts_map=None,
                     "error": f"批次目录已存在且非空，拒绝覆盖：{batch_dir}"}
     os.makedirs(batch_dir, exist_ok=True)
     concepts_map = concepts_map or {}
-    selected = [r for r in rows if in_range(r, frm, to)]
+    cats = normalize_categories(categories)
+    kw = normalize_keyword(keyword)
+
+    transcript_cache = {}
+    sub_cache = {}
+
+    def read_transcript(wid):
+        if not (transcripts_dir and wid):
+            return ""
+        if wid in transcript_cache:
+            return transcript_cache[wid]
+        tp = os.path.join(transcripts_dir, f"{wid}.txt")
+        text = ""
+        if os.path.isfile(tp):
+            try:
+                with open(tp, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+            except OSError:
+                text = ""
+        transcript_cache[wid] = text
+        return text
+
+    date_rows = [r for r in rows if in_range(r, frm, to)]
+    if cats or kw:
+        selected = []
+        for r in date_rows:
+            wid = str(r.get("作品ID") or "")
+            ttext = read_transcript(wid)
+            ai_val = str(r.get("AI相关") or "").strip()
+            sn = subcat.classify(r, ttext)["子类别"] if ai_val in (AI_YES, "否") else ""
+            sub_cache[id(r)] = sn
+            if matches_filters(r, frm, to, categories=cats, keyword=kw,
+                               transcript=ttext, concepts=concepts_map.get(wid), sub_name=sn):
+                selected.append(r)
+    else:
+        selected = date_rows
 
     def sort_key(r):
         return (parse_date(r.get("发布时间")) or "0000-00-00",
@@ -240,23 +365,17 @@ def build(rows, batch_dir, frm="", to="", transcripts_dir="", concepts_map=None,
         wid = str(row.get("作品ID") or "")
         concepts = list(concepts_map.get(wid) or [])
         intro = str(row.get("内容介绍") or "").strip()
-        transcript = ""
-        if transcripts_dir and wid:
-            tp = os.path.join(transcripts_dir, f"{wid}.txt")
-            if os.path.isfile(tp):
-                try:
-                    with open(tp, encoding="utf-8", errors="replace") as f:
-                        transcript = f.read()
-                except OSError:
-                    transcript = ""
+        transcript = read_transcript(wid)
 
         # 待加工判定（每一项都要能落到具体文件上，不写笼统的“失败”）
         ai = str(row.get("AI相关") or "").strip()
         reasons = gap_reasons(row, kind, concepts, transcript)
 
-        cls = subcat.classify(row, transcript) if str(ai) in ("是", "否") else \
-            {"子类别": "", "依据": ""}
-        sub, sub_hint = cls["子类别"], cls["依据"]
+        if str(ai) in ("是", "否"):
+            cls = subcat.classify(row, transcript)
+            sub, sub_hint = cls["子类别"], cls["依据"]
+        else:
+            sub, sub_hint = "", ""
         folder = os.path.join(batch_dir, _folder_of(row, sub))
         os.makedirs(folder, exist_ok=True)
         title = clean_name(row.get("标题/文案"), 44)
@@ -312,10 +431,12 @@ def build(rows, batch_dir, frm="", to="", transcripts_dir="", concepts_map=None,
                      "ok": not reasons, "seq": seq, "path": rel,
                      "ai": g == "ai"})
 
-    _write_report_md(batch_dir, frm, to, stats, gaps, manifest, report)
+    _write_report_md(batch_dir, frm, to, stats, gaps, manifest, report,
+                     categories=cats, keyword=kw)
 
     return {"ok": True, "batch_path": batch_dir, "total": len(manifest),
-            "stats": stats, "gaps": gaps, "files": len(report)}
+            "stats": stats, "gaps": gaps, "files": len(report),
+            "filters": {"categories": cats, "keyword": kw}}
 
 
 REPORT_NAME = "_导出报告.md"
@@ -368,8 +489,16 @@ def _item_line(r):
             f"{_md(r.get('状态',''))} <!-- id:{r.get('作品ID','')} -->")
 
 
-def _write_report_md(batch_dir, frm, to, stats, gaps, items, files):
+def _write_report_md(batch_dir, frm, to, stats, gaps, items, files,
+                     categories=None, keyword=""):
     scope = f"{frm or '最早'} ~ {to or '最新'}" if (frm or to) else "全部收藏"
+    cats = normalize_categories(categories)
+    kw = normalize_keyword(keyword)
+    filter_parts = []
+    if cats:
+        filter_parts.append("类别：" + "、".join(format_category_label(c) for c in cats))
+    if kw:
+        filter_parts.append(f"关键词：{kw}")
     ordered = _hierarchy(items)
     lines = [
         "# 导出报告",
@@ -377,6 +506,10 @@ def _write_report_md(batch_dir, frm, to, stats, gaps, items, files):
         f"**生成时间**：{dt.datetime.now():%Y-%m-%d %H:%M:%S}　　"
         f"**发布时间范围**：{scope}",
         "",
+    ]
+    if filter_parts:
+        lines += [f"**筛选条件**：{'　　'.join(filter_parts)}", ""]
+    lines += [
         f"**本批条目**：{len(items)}　　**交付目录**：`{batch_dir}`",
         "",
         "## 概览",

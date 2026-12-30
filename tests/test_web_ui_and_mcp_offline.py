@@ -34,6 +34,8 @@ def bare_controller():
     c.dest = ""
     c.frm = ""
     c.to = ""
+    c.categories = []
+    c.keyword = ""
     c.busy = False
     c.refreshing = False
     c.tr_busy = False
@@ -57,6 +59,8 @@ def bare_controller():
     c.stats = web_ui._blank_stats()
     c.category_tree = None
     c.gaps = []
+    c._prev_snapshot = None
+    c.transient_notice = None
     c.state_text = ""
     c.state_level = "muted"
     c.full_state = ""
@@ -142,9 +146,14 @@ class ControllerTests(unittest.TestCase):
     def test_check_range_paths(self):
         c = bare_controller()
         r = c.check_range("2026/01/01", "2026-01-02")
-        self.assertEqual(r, {"ok": False, "error": "日期格式 YYYY-MM-DD"})
+        self.assertEqual(r, {"ok": False, "error": "日期格式：YYYY-MM-DD"})
         self.assertEqual(c.range_level, "warn")
         self.assertIn("YYYY-MM-DD", c.range_hint)
+
+        r_rev = c.check_range("2026-02-01", "2026-01-01")
+        self.assertFalse(r_rev["ok"])
+        self.assertIn("结束日期早于起始日期", r_rev["error"])
+        self.assertIn("结束日期早于起始日期", c.range_hint)
 
         pre = {"ok": True, "in_range": 12,
                "by_type": {"视频": 8, "图集": 4},
@@ -153,7 +162,7 @@ class ControllerTests(unittest.TestCase):
         with mock.patch.object(web_ui.engine, "preflight", return_value=pre) as pf:
             out = c.check_range("2026-01-01", "2026-01-31")
         self.assertIs(out, pre)
-        pf.assert_called_once_with("2026-01-01", "2026-01-31")
+        pf.assert_called_once_with("2026-01-01", "2026-01-31", categories=[], keyword="")
         self.assertEqual(c.frm, "2026-01-01")
         self.assertEqual(c.to, "2026-01-31")
         self.assertEqual((c.range_level, c.range_hint),
@@ -162,18 +171,28 @@ class ControllerTests(unittest.TestCase):
         # 命中缓存：30 秒内同范围不再调用引擎
         with mock.patch.object(web_ui.engine, "preflight",
                                side_effect=AssertionError("should be cached")):
-            cached = c._preflight_cached("2026-01-01", "2026-01-31")
+            cached = c._preflight_cached("2026-01-01", "2026-01-31", categories=[], keyword="")
         self.assertIs(cached, pre)
+
+        # 单侧日期 + 类别/关键词联合筛选
+        single_pre = {"ok": True, "in_range": 3, "by_type": {"视频": 3, "图集": 0}, "stats": {}, "gaps": []}
+        with mock.patch.object(web_ui.engine, "preflight", return_value=single_pre) as pf2:
+            out_s = c.check_range("2026-01-01", "", categories=["ai:AI效率办公"], keyword="宇宙")
+        self.assertIs(out_s, single_pre)
+        pf2.assert_called_once_with("2026-01-01", "", categories=["ai:AI效率办公"], keyword="宇宙")
+        self.assertEqual((c.frm, c.to, c.categories, c.keyword),
+                         ("2026-01-01", "", ["ai:AI效率办公"], "宇宙"))
+        self.assertIn("符合条件 3 条", c.range_hint)
 
         empty = {"ok": True, "in_range": 0, "by_type": {}, "stats": {}, "gaps": []}
         with mock.patch.object(web_ui.engine, "preflight", return_value=empty):
-            c.check_range("", "")
+            c.check_range("", "", categories=[], keyword="")
         self.assertEqual(c.range_level, "warn")
         self.assertIn("0 条", c.range_hint)
 
         bad = {"ok": False, "error": "未找到抖音项目目录"}
         with mock.patch.object(web_ui.engine, "preflight", return_value=bad):
-            out = c.check_range("", "")
+            out = c.check_range("", "", categories=[], keyword="")
         self.assertEqual(out, bad)
         self.assertEqual(c.range_level, "muted")
         self.assertIn("留空表示全部", c.range_hint)
@@ -250,7 +269,7 @@ class ControllerTests(unittest.TestCase):
                        "report": {"rows": [{"环节": "x"}]}}, mode="sync")
             self.assertEqual(c.last_batch, "D:/b1")
             self.assertEqual(c.state_text, "完成 · 2 条 · 新增 2 · 待加工 1")
-            self.assertIn("待加工 1 条", c.hint_text)
+            self.assertEqual(c.hint_text, "")
             self.assertEqual(c.report, {"rows": [{"环节": "x"}]})
 
             c._finish({"ok": True, "total": 4, "gap_count": 0, "batch_path": "D:/b2"},
@@ -295,6 +314,48 @@ class ControllerTests(unittest.TestCase):
         with mock.patch.object(web_ui.config, "load", return_value={"project_dir": ""}):
             self.assertEqual(c.start_transcribe(),
                              {"ok": False, "error": "没有可转写的缺失视频"})
+
+    def test_finish_preserves_report_and_stop_notice_expires(self):
+        c = bare_controller()
+        old_rep = {"rows": [{"环节": "身份校验", "结果": "通过", "状态": "ok"}]}
+        c.last_batch = "D:/old-batch"
+        c.report = old_rep
+        c.stats = {"video": {"total": 10, "ok": 10, "gap": 0},
+                   "album": {"total": 2, "ok": 2, "gap": 0},
+                   "ai": {"total": 4, "ok": 4, "gap": 0}}
+        c._prev_snapshot = {
+            "last_batch": c.last_batch, "report": old_rep,
+            "stats": c.stats, "gaps": [], "category_tree": None,
+            "state_text": "当前知识库 · 12 条 · 全部就绪", "state_level": "ok",
+            "full_state": "当前知识库 · 12 条 · 全部就绪", "hint_text": "",
+        }
+        with mock.patch.object(web_ui, "Thread", FakeThread) if hasattr(web_ui, "Thread") else mock.patch.object(web_ui.threading, "Thread", FakeThread), \
+             mock.patch.object(web_ui, "_save_prefs"):
+            c._finish({"ok": True, "unchanged": True, "collect_total": 12, "gap_count": 0}, mode="sync")
+            self.assertEqual(c.last_batch, "D:/old-batch")
+            self.assertIs(c.report, old_rep)
+
+            c._prev_snapshot = {"last_batch": "D:/old-batch", "report": old_rep, "stats": c.stats,
+                                "gaps": [], "category_tree": None, "state_text": "已就绪", "state_level": "ok",
+                                "full_state": "已就绪", "hint_text": ""}
+            c._finish({"ok": True, "total": 12, "gap_count": 0, "batch_path": "D:/exp-batch"}, mode="export")
+            self.assertEqual(c.last_batch, "D:/exp-batch")
+            self.assertIs(c.report, old_rep)
+
+            c._prev_snapshot = {"last_batch": "D:/old-batch", "report": old_rep, "stats": c.stats,
+                                "gaps": [], "category_tree": None, "state_text": "已就绪", "state_level": "ok",
+                                "full_state": "已就绪", "hint_text": ""}
+            c._finish({"ok": False, "cancelled": True, "error": "已停止本轮整理"}, mode="sync")
+            self.assertEqual(c.last_batch, "D:/old-batch")
+            self.assertIs(c.report, old_rep)
+            self.assertIsNotNone(c.transient_notice)
+            with mock.patch.object(web_ui.config, "load", return_value={"project_dir": ""}):
+                snap = c.snapshot()
+                self.assertIsNotNone(snap["transient_notice"])
+                self.assertEqual(snap["transient_notice"]["duration_ms"], 5000)
+                c.transient_notice["expires_at"] = 0
+                snap2 = c.snapshot()
+                self.assertIsNone(snap2["transient_notice"])
 
     def test_report_payload_live_reconciliation(self):
         c = bare_controller()
@@ -517,19 +578,20 @@ class WebHttpTests(unittest.TestCase):
             def homepage_state(self):
                 return {"enabled": False}
 
-            def check_range(self, frm, to):
+            def check_range(self, frm, to, categories=None, keyword=None):
                 calls.append(("range", frm, to))
-                return {"ok": False, "error": "日期格式 YYYY-MM-DD"}
+                return {"ok": False, "error": "日期格式：YYYY-MM-DD"}
 
-            def start_sync(self, dest, frm, to, confirm_empty, incremental):
+            def start_sync(self, dest, frm, to, confirm_empty, incremental,
+                           categories=None, keyword=""):
                 calls.append(("sync", dest, frm, to, confirm_empty, incremental))
                 return {"ok": False, "needs_confirm": True}
 
-            def start_export(self, dest, frm, to):
+            def start_export(self, dest, frm, to, categories=None, keyword=""):
                 calls.append(("export", dest, frm, to))
                 return {"ok": True}
 
-            def refresh_data(self, frm, to):
+            def refresh_data(self, frm, to, categories=None, keyword=None):
                 calls.append(("refresh", frm, to))
                 return {"ok": True}
 

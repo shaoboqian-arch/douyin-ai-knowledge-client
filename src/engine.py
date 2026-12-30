@@ -58,26 +58,33 @@ def _now():
 
 
 def parse_range(frm, to):
-    """起止都含当天；允许两端都空（表示全部）。返回 (ok, frm, to, error)。"""
+    """起止都含当天；允许两端都空、只填一端或两端都填。返回 (ok, frm, to, error)。"""
     frm, to = (frm or "").strip(), (to or "").strip()
     if not frm and not to:
         return True, "", "", ""
-    if not frm or not to:
-        return False, frm, to, "起止日期要么都填，要么都留空（留空 = 全部）"
+    d1 = d2 = None
     try:
-        d1 = dt.date.fromisoformat(frm)
-        d2 = dt.date.fromisoformat(to)
+        if frm:
+            d1 = dt.date.fromisoformat(frm)
+        if to:
+            d2 = dt.date.fromisoformat(to)
     except ValueError:
         return False, frm, to, "日期格式：YYYY-MM-DD"
-    if d2 < d1:
+    if d1 and d2 and d2 < d1:
         return False, frm, to, "结束日期早于起始日期"
     return True, frm, to, ""
 
 
-def batch_label(frm, to):
+def batch_label(frm, to, has_filter=False):
     if not frm and not to:
-        return "all"
-    return f"{frm}_{to}"
+        base = "all"
+    elif frm and to:
+        base = f"{frm}_{to}"
+    elif frm:
+        base = f"{frm}_latest"
+    else:
+        base = f"earliest_{to}"
+    return f"{base}-filtered" if has_filter else base
 
 
 def _unique_batch(dest, label):
@@ -331,11 +338,13 @@ def status(project_dir=None, cfg=None):
 
 
 # ---------------------------------------------------------------- 预检
-def preflight(frm="", to="", project_dir=None):
-    """只读。统计范围内的条目与待加工明细，不写任何文件。"""
+def preflight(frm="", to="", project_dir=None, categories=None, keyword=""):
+    """只读。统计符合筛选条件的条目与待加工明细，并始终返回全库类别树。"""
     ok, frm, to, err = parse_range(frm, to)
     if not ok:
         return {"ok": False, "error": err}
+    cats = manifest.normalize_categories(categories)
+    kw = manifest.normalize_keyword(keyword)
     cfg = config.load()
     st = status(project_dir, cfg)
     project = st["project_dir"]
@@ -346,28 +355,13 @@ def preflight(frm="", to="", project_dir=None):
         rows = load_rows(project)
     except (OSError, ValueError) as e:
         return {"ok": False, "error": str(e)}
-    picked = [r for r in rows if manifest.in_range(r, frm, to)]
-    picked.sort(
-        key=lambda r: (manifest.parse_date(r.get("发布时间")) or "0000-00-00",
-                       str(r.get("作品ID") or "")),
-        reverse=True,
-    )
     concepts = load_concepts(project)
     tdir = os.path.join(project, "work", "transcripts")
-    by_type = {"视频": 0, "图集": 0}
-    by_sub = {}
-    ai_tree = {}
-    other_subs = {}
-    other_total = 0
-    stats = {g: {"total": 0, "ok": 0, "gap": 0} for g in ("video", "album", "ai")}
-    gaps = []
-    ai = pending = gap = 0
-    for idx, r in enumerate(picked, 1):
-        seq = f"{idx:03d}"
-        k = str(r.get("类型") or "")
-        kind = "图集" if k == "图集" else "视频"
-        by_type[kind] += 1
-        a = str(r.get("AI相关") or "").strip()
+    all_ai_tree = {}
+    all_other_subs = {}
+    all_ai_total = all_other_total = all_pending = 0
+    picked_items = []
+    for r in rows:
         wid = str(r.get("作品ID") or "")
         tp = os.path.join(tdir, f"{wid}.txt")
         ttext = ""
@@ -377,17 +371,45 @@ def preflight(frm="", to="", project_dir=None):
                     ttext = f.read()
             except OSError:
                 ttext = ""
+        a = str(r.get("AI相关") or "").strip()
+        sub_name = ""
         if a in ("是", "否"):
-            name = subcat.classify(r, ttext)["子类别"]
-            by_sub[name] = by_sub.get(name, 0) + 1
+            sub_name = subcat.classify(r, ttext)["子类别"]
             if a == "是":
+                all_ai_total += 1
                 top_cat = str(r.get("AI类别") or "").strip() or "未分类"
-                node = ai_tree.setdefault(top_cat, {"count": 0, "subs": {}})
+                node = all_ai_tree.setdefault(top_cat, {"count": 0, "subs": {}})
                 node["count"] += 1
-                node["subs"][name] = node["subs"].get(name, 0) + 1
+                node["subs"][sub_name] = node["subs"].get(sub_name, 0) + 1
             else:
-                other_total += 1
-                other_subs[name] = other_subs.get(name, 0) + 1
+                all_other_total += 1
+                all_other_subs[sub_name] = all_other_subs.get(sub_name, 0) + 1
+        else:
+            all_pending += 1
+        if manifest.matches_filters(
+                r, frm, to, categories=cats, keyword=kw,
+                transcript=ttext, concepts=concepts.get(wid), sub_name=sub_name):
+            picked_items.append((r, ttext, sub_name))
+
+    picked_items.sort(
+        key=lambda item: (manifest.parse_date(item[0].get("发布时间")) or "0000-00-00",
+                          str(item[0].get("作品ID") or "")),
+        reverse=True,
+    )
+    by_type = {"视频": 0, "图集": 0}
+    by_sub = {}
+    stats = {g: {"total": 0, "ok": 0, "gap": 0} for g in ("video", "album", "ai")}
+    gaps = []
+    ai = pending = gap = 0
+    for idx, (r, ttext, sub_name) in enumerate(picked_items, 1):
+        seq = f"{idx:03d}"
+        k = str(r.get("类型") or "")
+        kind = "图集" if k == "图集" else "视频"
+        by_type[kind] += 1
+        a = str(r.get("AI相关") or "").strip()
+        wid = str(r.get("作品ID") or "")
+        if a in ("是", "否") and sub_name:
+            by_sub[sub_name] = by_sub.get(sub_name, 0) + 1
         reasons = manifest.gap_reasons(r, kind, concepts.get(wid), ttext)
         bucket = "album" if kind == "图集" else "video"
         stats[bucket]["total"] += 1
@@ -415,7 +437,7 @@ def preflight(frm="", to="", project_dir=None):
             if a == "是":
                 stats["ai"]["ok"] += 1
     ai_groups = []
-    for cat_name, node in sorted(ai_tree.items(), key=lambda kv: (-kv[1]["count"], kv[0])):
+    for cat_name, node in sorted(all_ai_tree.items(), key=lambda kv: (-kv[1]["count"], kv[0])):
         ai_groups.append({
             "name": cat_name,
             "count": node["count"],
@@ -425,19 +447,20 @@ def preflight(frm="", to="", project_dir=None):
             ],
         })
     category_tree = {
-        "ai": {"total": ai, "groups": ai_groups},
+        "ai": {"total": all_ai_total, "groups": ai_groups},
         "other": {
-            "total": other_total,
+            "total": all_other_total,
             "subs": [
                 {"name": sn, "count": sc}
-                for sn, sc in sorted(other_subs.items(), key=lambda kv: (-kv[1], kv[0]))
+                for sn, sc in sorted(all_other_subs.items(), key=lambda kv: (-kv[1], kv[0]))
             ],
         },
-        "pending": pending,
+        "pending": all_pending,
     }
     return {
         "ok": True, "from": frm, "to": to,
-        "total": len(rows), "in_range": len(picked),
+        "categories": cats, "keyword": kw,
+        "total": len(rows), "in_range": len(picked_items),
         "by_type": by_type,
         "by_sub": sorted(({"子类别": k, "条数": v} for k, v in by_sub.items()),
                          key=lambda x: -x["条数"]),
@@ -619,7 +642,8 @@ def _run_rebuild_phase(python, project, logs, kb_enabled, on_event, on_progress,
 
 
 def sync(dest, frm="", to="", on_event=None, on_progress=None, cancel=None,
-         project_dir=None, skip_if_unchanged=True, incremental=False):
+         project_dir=None, skip_if_unchanged=True, incremental=False,
+         categories=None, keyword=""):
     """采集 → 对比 → 清洗与质量门重建 → 导出，写成一批交付。
 
     incremental=True 时透传 `--incremental` 给采集脚本（遇已存连续 2 页即早停并合并旧库）；
@@ -636,6 +660,8 @@ def sync(dest, frm="", to="", on_event=None, on_progress=None, cancel=None,
     ok, frm, to, err = parse_range(frm, to)
     if not ok:
         return {"ok": False, "error": err}
+    cats = manifest.normalize_categories(categories)
+    kw = manifest.normalize_keyword(keyword)
     dest = os.path.normpath((dest or "").strip()) if (dest or "").strip() else ""
     if not dest:
         return {"ok": False, "error": "未选择交付目录"}
@@ -654,17 +680,20 @@ def sync(dest, frm="", to="", on_event=None, on_progress=None, cancel=None,
     try:
         return _sync_locked(dest, frm, to, cfg, st, on_event, on_progress,
                             cancel, skip_if_unchanged=skip_if_unchanged,
-                            incremental=incremental)
+                            incremental=incremental, categories=cats, keyword=kw)
     finally:
         lock.release()
 
 
 def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
-                 skip_if_unchanged=True, incremental=False):
+                 skip_if_unchanged=True, incremental=False,
+                 categories=None, keyword=""):
     """`sync` 的正体：调用方已校验参数并持项目锁，这里只做编排。"""
     project = st["project_dir"]
     python = st["python"]
-    batch = _unique_batch(dest, batch_label(frm, to))
+    cats = manifest.normalize_categories(categories)
+    kw = manifest.normalize_keyword(keyword)
+    batch = _unique_batch(dest, batch_label(frm, to, has_filter=bool(cats or kw)))
     logs = os.path.join(batch, LOG_DIR)
     os.makedirs(logs, exist_ok=True)
     state = {
@@ -672,6 +701,7 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
         "started_at": _now(), "finished_at": "", "error": "",
         "project_dir": project, "kb_dir": st["kb_dir"], "dest": dest, "batch": batch,
         "range": {"from": frm, "to": to},
+        "filters": {"categories": cats, "keyword": kw},
         "account": {"nickname": cfg.get("expect_nickname", ""),
                     "sec_uid": detect.mask_sec_uid(cfg.get("expect_sec_uid", ""))},
         "logs": {},
@@ -687,8 +717,9 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
                 "stage": stage, "state": state}
 
     def stopped():
-        _emit(on_event, {"type": "phase", "name": "done"})
-        return fail(state["stage"], "已停止本轮整理；已采集的原始数据保留在项目里，未生成交付。")
+        res = fail(state["stage"], "已停止本轮整理；已采集的原始数据保留在项目里，未生成交付。")
+        res["cancelled"] = True
+        return res
 
     # ---- 1 校验
     _emit(on_event, {"type": "phase", "name": "check"})
@@ -852,7 +883,7 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
         _say(on_progress, "")
         state.update(stage="done", ok=True, unchanged=True, finished_at=_now())
         shutil.rmtree(batch, ignore_errors=True)
-        pre = safe_call(preflight, frm, to, project)
+        pre = safe_call(preflight, frm, to, project, categories=cats, keyword=kw)
         pre_stats = pre.get("stats") if pre.get("ok") else {}
         pre_gaps = pre.get("gaps") if pre.get("ok") else []
         pre_total = pre.get("in_range") if pre.get("ok") else total
@@ -898,7 +929,8 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
             concepts_map=load_concepts(project),
             on_item=lambda it: _emit(on_event, {"type": "item", "item": it}),
             on_gap=lambda g: _emit(on_event, {"type": "gap", "gap": g}),
-            on_plan=lambda n: _emit(on_event, {"type": "plan", "total": n}))
+            on_plan=lambda n: _emit(on_event, {"type": "plan", "total": n}),
+            categories=cats, keyword=kw)
     except (OSError, ValueError) as e:
         return fail("export", f"写出交付失败：{e}")
     if not res.get("ok"):
@@ -931,7 +963,8 @@ def _sync_locked(dest, frm, to, cfg, st, on_event, on_progress, cancel,
 
 
 # ---------------------------------------------------------------- 只导出（不联网）
-def export_only(dest, frm="", to="", on_event=None, on_progress=None, project_dir=None):
+def export_only(dest, frm="", to="", on_event=None, on_progress=None, project_dir=None,
+                categories=None, keyword=""):
     """用项目里已有的 rows_merged.json 写一批交付；不采集、不重建、不联网。"""
     cfg = config.load()
     st = status(project_dir, cfg)
@@ -940,6 +973,8 @@ def export_only(dest, frm="", to="", on_event=None, on_progress=None, project_di
     ok, frm, to, err = parse_range(frm, to)
     if not ok:
         return {"ok": False, "error": err}
+    cats = manifest.normalize_categories(categories)
+    kw = manifest.normalize_keyword(keyword)
     dest = os.path.normpath((dest or "").strip()) if (dest or "").strip() else ""
     if not dest:
         return {"ok": False, "error": "未选择交付目录"}
@@ -951,7 +986,7 @@ def export_only(dest, frm="", to="", on_event=None, on_progress=None, project_di
     except (OSError, ValueError) as e:
         return {"ok": False, "error": f"读取整理结果失败：{e}"}
     os.makedirs(dest, exist_ok=True)
-    batch = _unique_batch(dest, batch_label(frm, to))
+    batch = _unique_batch(dest, batch_label(frm, to, has_filter=bool(cats or kw)))
     _emit(on_event, {"type": "phase", "name": "export"})
     _say(on_progress, "写出本批交付…")
     try:
@@ -961,7 +996,8 @@ def export_only(dest, frm="", to="", on_event=None, on_progress=None, project_di
             concepts_map=load_concepts(st["project_dir"]),
             on_item=lambda it: _emit(on_event, {"type": "item", "item": it}),
             on_gap=lambda g: _emit(on_event, {"type": "gap", "gap": g}),
-            on_plan=lambda n: _emit(on_event, {"type": "plan", "total": n}))
+            on_plan=lambda n: _emit(on_event, {"type": "plan", "total": n}),
+            categories=cats, keyword=kw)
     except (OSError, ValueError) as e:
         return {"ok": False, "error": f"写出交付失败：{e}", "batch_path": batch}
     if not res.get("ok"):
@@ -971,6 +1007,7 @@ def export_only(dest, frm="", to="", on_event=None, on_progress=None, project_di
         "started_at": _now(), "finished_at": _now(), "error": "",
         "project_dir": st["project_dir"], "kb_dir": st["kb_dir"], "dest": dest,
         "batch": batch, "range": {"from": frm, "to": to},
+        "filters": {"categories": cats, "keyword": kw},
         "mode": "export_only",
         "export": {"total": res["total"], "stats": res["stats"],
                    "gaps": len(res["gaps"]), "gap_items": res["gaps"][:200]},
@@ -1050,8 +1087,9 @@ def _retry_locked(old, state, cfg, st, on_event, on_progress, cancel):
                 "stage": "rebuild", "state": new_state}
 
     def stopped():
-        _emit(on_event, {"type": "phase", "name": "done"})
-        return fail("已停止本轮整理；已采集的原始数据保留在项目里，未生成交付。")
+        res = fail("已停止本轮整理；已采集的原始数据保留在项目里，未生成交付。")
+        res["cancelled"] = True
+        return res
 
     _emit(on_event, {"type": "phase", "name": "rebuild"})
     kb_enabled = bool(cfg.get("kb_enabled", True))

@@ -230,6 +230,49 @@ class ManifestRuleTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 manifest.read_report(td)
 
+    def test_matches_filters_and_filtered_build(self):
+        rows = [
+            row(**{"作品ID": "3001", "标题/文案": "宇宙探索与 AI 工具",
+                   "AI相关": "是", "AI类别": "AI效率办公",
+                   "发布时间": "2026-11-10 12:00:00", "内容介绍": "聊到太阳系"}),
+            row(**{"作品ID": "3002", "标题/文案": "普通编程教程",
+                   "AI相关": "是", "AI类别": "AI编程与开发",
+                   "发布时间": "2026-11-12 12:00:00", "内容介绍": "讲解 Python"}),
+            row(**{"作品ID": "3003", "标题/文案": "星空宇宙摄影",
+                   "AI相关": "否", "AI类别": "",
+                   "发布时间": "2026-11-15 12:00:00", "内容介绍": ""}),
+            row(**{"作品ID": "3004", "标题/文案": "更早的宇宙视频",
+                   "AI相关": "是", "AI类别": "AI效率办公",
+                   "发布时间": "2026-09-01 12:00:00", "内容介绍": "宇宙"}),
+        ]
+        concepts = {"3002": ["宇宙架构"]}
+        # 单侧起始日期 + 多选类别 + 关键词 AND 匹配（含转写/概念）
+        self.assertTrue(manifest.matches_filters(
+            rows[0], frm="2026-11-01", to="", categories=["ai:AI效率办公"], keyword="宇宙 太阳系"))
+        self.assertFalse(manifest.matches_filters(
+            rows[0], frm="2026-11-01", to="", categories=["ai:AI效率办公"], keyword="宇宙 火星"))
+        self.assertTrue(manifest.matches_filters(
+            rows[1], frm="2026-11-01", to="", categories=["ai:AI编程与开发"],
+            keyword="宇宙", concepts=concepts["3002"]))
+        self.assertFalse(manifest.matches_filters(
+            rows[3], frm="2026-11-01", to="", categories=["ai:AI效率办公"], keyword="宇宙"))
+
+        with tempfile.TemporaryDirectory() as td:
+            batch = os.path.join(td, "batch")
+            res = manifest.build(
+                rows, batch, frm="2026-11-01", to="",
+                concepts_map=concepts,
+                categories=["ai:AI效率办公", "ai:AI编程与开发"],
+                keyword="宇宙",
+            )
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["total"], 2)
+            rep_md = read_text(os.path.join(batch, manifest.REPORT_NAME))
+            self.assertIn("**筛选条件**：", rep_md)
+            self.assertIn("类别：AI效率办公、AI编程与开发", rep_md)
+            self.assertIn("关键词：宇宙", rep_md)
+            self.assertIn("2026-11-01 ~ 最新", rep_md)
+
 
 class KbReportTests(unittest.TestCase):
     def test_ids_and_pairs(self):

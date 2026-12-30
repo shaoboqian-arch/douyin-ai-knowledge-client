@@ -2,6 +2,14 @@
 
 > 最近 3 个版本的变更说明见 [README.md](README.md)。
 
+## V0.2.7 本版变更
+
+同步最新设计语言规范（《用量统计面板 · 设计语言拆解》`v3.3 · build.7` / 《高维 UI 设计体系》`v2.7.3`）：
+
+- **任务流辅助状态色**：`design-tokens.css` 增补 `--task-pending` / `--task-done: #57d98f` / `--task-fail`，`.phase-pill.is-done` 切至新版完成绿
+- **键盘焦点收敛与清理**：统一 `:focus-visible` 轮廓（鼠标点击不留焦点环），并新增 `hideSurface()` 在关闭弹窗、日历、入库报告、待加工清单、主页日更弹窗及切页时清理残留焦点
+- **圆角尺度对齐**：`.brand-icon` `7px → 8px`（字色统一 `var(--text-1)`）、`.gap-item` `9px → 10px`、`.report-kpi` `11px → 10px`
+
 ## V0.2.6 本版变更
 
 整合收藏增量加速、界面精简重构与主页日更预检提速：

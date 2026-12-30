@@ -18,7 +18,7 @@
           </svg>
         </span>
         <h1>抖音收藏整理</h1>
-        <span id="version-badge" class="ver-pill num-hero">V0.2.9</span>
+        <span id="version-badge" class="ver-pill num-hero">V0.3.0</span>
       </div>
       <div id="tab-seg" class="tab-seg" hidden role="tablist" aria-label="视图切换">
         <button id="tab-fav" class="seg-btn lg-pill is-active" type="button" role="tab" aria-selected="true">收藏整理</button>
@@ -41,14 +41,28 @@
       <div class="page-toolbar">
         <div id="summary-line" class="summary-line num-hero">正在读取知识库现状…</div>
         <div class="btn-group">
-          <button id="btn-inc-sync" class="pill-btn lg-pill small-pill btn-key" type="button" hidden title="只拉取最新收藏，遇已存连续 2 页即停（约 5~10 秒）"><i class="btn-dot" aria-hidden="true"></i><span>快速增量</span></button>
+          <button id="btn-inc-sync" class="pill-btn lg-pill small-pill btn-key" type="button" hidden title="只拉取最新收藏，遇已存连续 2 页即停（约 5~10 秒）">快速增量</button>
           <button id="btn-sync" class="pill-btn lg-pill small-pill" type="button">全仓同步</button>
           <button id="btn-refresh" class="pill-btn lg-pill small-pill" type="button">刷新数据</button>
         </div>
       </div>
 
       <section class="card lg-card form-card">
-        <div class="card-title">导出设置</div>
+        <div class="card-title-with-tip">
+          <span class="card-title">导出内容</span>
+          <span class="export-tip-wrap" tabindex="0" aria-label="导出内容说明">
+            <span class="export-tip-icon" aria-hidden="true">i</span>
+            <div id="export-tip-pop" class="export-tip-pop" role="tooltip">
+              <div class="export-tip-title">每次导出生成一个独立批次目录（不覆盖旧批次）</div>
+              <ul class="export-tip-list">
+                <li>按分类存为 <code>01_AI笔记/</code>、<code>02_其他收藏/</code>（有未判定项时含 <code>03_待判定/</code>）</li>
+                <li>每篇为纯文本 <code>.md</code> 笔记，含元数据、百字介绍、概念标签与语音转写全文（不含原视频）</li>
+                <li>根目录附 <code>_导出报告.md</code> 汇总概览、筛选条件与跳转链接</li>
+                <li>日期、类别分布、关键词均按「同时满足」框选，留空即不限</li>
+              </ul>
+            </div>
+          </span>
+        </div>
         <div class="form-row">
           <label class="field-label" for="input-dest">导出到</label>
           <input id="input-dest" class="field-input" type="text" spellcheck="false" autocomplete="off" />
@@ -77,6 +91,25 @@
               </button>
             </div>
           </div>
+          <span class="row-spacer" aria-hidden="true"></span>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="btn-cat-filter">类别分布</label>
+          <div class="filter-field-wrap">
+            <button id="btn-cat-filter" class="field-input cat-filter-trigger is-empty" type="button" aria-haspopup="true" aria-expanded="false">
+              <span id="cat-filter-label" class="cat-filter-label">不限</span>
+              <span class="cat-filter-chevron" aria-hidden="true">▾</span>
+            </button>
+            <button id="btn-cat-filter-clear" class="inline-clear-btn" type="button" hidden title="清空类别" aria-label="清空类别">×</button>
+          </div>
+          <span class="row-spacer" aria-hidden="true"></span>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="input-keyword">关键词</label>
+          <div class="filter-field-wrap">
+            <input id="input-keyword" class="field-input keyword-input" type="text" placeholder="不限（例如：宇宙）" spellcheck="false" autocomplete="off" />
+            <button id="btn-keyword-clear" class="inline-clear-btn" type="button" hidden title="清空关键词" aria-label="清空关键词">×</button>
+          </div>
           <button id="btn-export" class="pill-btn lg-pill row-btn" type="button">导出文件夹</button>
         </div>
         <div id="range-hint" class="range-hint num-hero">留空表示全部；只影响导出的笔记，不影响采集</div>
@@ -96,6 +129,12 @@
 
       <!-- 状态行 -->
       <div class="status-row">
+        <span id="state-countdown" class="state-countdown" hidden aria-hidden="true">
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <circle class="cd-track" cx="8" cy="8" r="6" />
+            <circle id="state-countdown-arc" class="cd-arc" cx="8" cy="8" r="6" />
+          </svg>
+        </span>
         <button id="state-btn" class="state-text num-hero" type="button"></button>
         <button id="info-btn" class="info-pill" type="button" hidden title="查看环境提示">ⓘ</button>
         <div class="status-actions">
@@ -107,7 +146,7 @@
 
       <!-- 展开式进度卡片 -->
       <section id="panel" class="card lg-card panel-card" hidden>
-        <div class="phase-row">
+        <div id="phase-row" class="phase-row" hidden>
           <span class="phase-pill lg-pill" data-phase="check">校验</span>
           <span class="phase-pill lg-pill" data-phase="collect">采集</span>
           <span class="phase-pill lg-pill" data-phase="diff">对比</span>
@@ -167,7 +206,7 @@
       <div class="page-toolbar hp-top-row">
         <span class="hp-iso-note">独立 Cookie 巡检，与主知识库隔离</span>
         <div class="btn-group">
-          <button id="btn-hp-run-all" class="pill-btn lg-pill small-pill btn-key" type="button"><i id="btn-hp-run-dot" class="btn-dot" aria-hidden="true"></i><span id="btn-hp-run-label">立即巡检</span></button>
+          <button id="btn-hp-run-all" class="pill-btn lg-pill small-pill btn-key" type="button"><span id="btn-hp-run-label">立即巡检</span></button>
           <button id="btn-hp-refresh" class="pill-btn lg-pill small-pill" type="button">刷新</button>
           <button id="btn-hp-relogin" class="pill-btn lg-pill small-pill" type="button">续登 Cookie</button>
           <button id="btn-hp-add" class="pill-btn lg-pill small-pill" type="button">＋ 添加目标</button>
@@ -324,20 +363,38 @@
       </div>
     </div>
 
+    <!-- 类别分布多选浮层 -->
+    <div id="cat-filter-pop" class="cat-filter-pop lg-card" hidden>
+      <div class="cat-pop-head">
+        <span class="cat-pop-title">选择要导出的类别</span>
+        <span class="cat-pop-sub">可单选或多选 · 不选即不限</span>
+      </div>
+      <div id="cat-filter-body" class="cat-pop-body"></div>
+      <div class="cat-pop-foot">
+        <span id="cat-filter-count" class="cat-pop-count num-hero">未筛选</span>
+        <div class="btn-group">
+          <button id="cat-filter-reset" class="pill-btn lg-pill tiny-pill" type="button">不限</button>
+          <button id="cat-filter-done" class="pill-btn lg-pill tiny-pill primary-inline" type="button">完成</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 补加工弹层 -->
     <div id="gaps-mask" class="modal-mask" hidden>
       <div class="modal-box modal-wide lg-card">
-        <div id="gaps-modal-title" class="modal-title">待加工</div>
+        <div class="modal-head">
+          <div id="gaps-modal-title" class="modal-title">待加工</div>
+          <button id="btn-gaps-close" class="chrome-btn lg-chrome-btn report-close-btn" type="button" title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 12 12" width="10" height="10"><path d="M2.8 2.8l6.4 6.4M9.2 2.8L2.8 9.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+          </button>
+        </div>
         <pre id="gaps-modal-text" class="code-well tall-well"></pre>
-        <div id="gaps-tr-status" class="form-hint"></div>
         <div class="modal-foot spread">
+          <span id="gaps-tr-status" class="form-hint"></span>
           <div class="btn-group">
-            <button id="btn-gaps-ai" class="pill-btn lg-pill small-pill primary-inline" type="button">复制 AI 指令</button>
             <button id="btn-gaps-tr" class="pill-btn lg-pill small-pill" type="button" hidden>转写缺失视频</button>
-            <button id="btn-gaps-copy" class="pill-btn lg-pill small-pill" type="button">复制清单</button>
-            <button id="btn-gaps-work" class="pill-btn lg-pill small-pill" type="button">打开 work</button>
+            <button id="btn-gaps-ai" class="pill-btn lg-pill small-pill primary-inline" type="button">复制 AI 指令</button>
           </div>
-          <button id="btn-gaps-close" class="pill-btn lg-pill small-pill" type="button">关闭</button>
         </div>
       </div>
     </div>
@@ -395,23 +452,20 @@
     <div id="report-mask" class="modal-mask" hidden>
       <div class="modal-box modal-wide report-modal-box">
         <div class="report-head">
-          <div class="report-title-line">
-            <div class="modal-title report-title">入库报告</div>
-            <span id="report-mode-pill" class="report-mode-pill" hidden></span>
+          <div class="report-head-main">
+            <div class="report-title-line">
+              <div class="modal-title report-title">入库报告</div>
+              <span id="report-mode-pill" class="report-mode-pill" hidden></span>
+            </div>
+            <div id="report-meta" class="report-meta num-hero"></div>
           </div>
-          <div id="report-meta" class="report-meta num-hero"></div>
+          <button id="btn-report-close" class="chrome-btn lg-chrome-btn report-close-btn" type="button" title="关闭" aria-label="关闭">
+            <svg viewBox="0 0 12 12" width="10" height="10"><path d="M2.8 2.8l6.4 6.4M9.2 2.8L2.8 9.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+          </button>
         </div>
         <div id="report-live-banner" class="report-live-banner" hidden></div>
         <div id="report-kpis" class="report-kpi-grid" hidden></div>
         <div id="report-rows" class="report-rows"></div>
-        <div class="modal-foot spread">
-          <span id="report-copy-hint" class="form-hint report-copy-hint"></span>
-          <div class="btn-group">
-            <button id="btn-report-patch" class="pill-btn lg-pill small-pill" type="button" hidden>去补加工</button>
-            <button id="btn-report-copy" class="pill-btn lg-pill small-pill" type="button">复制报告</button>
-            <button id="btn-report-close" class="pill-btn lg-pill small-pill primary-inline" type="button">关闭</button>
-          </div>
-        </div>
       </div>
     </div>
 

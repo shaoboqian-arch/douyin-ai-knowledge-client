@@ -90,6 +90,8 @@ class DouyinWebController:
         self.dest = cfg.get("dest") or prefs.get("dest") or _default_dest()
         self.frm = cfg.get("frm") or ""
         self.to = cfg.get("to") or ""
+        self.categories = []
+        self.keyword = ""
         self.busy = False
         self.refreshing = False
         self.tr_busy = False
@@ -113,6 +115,8 @@ class DouyinWebController:
         self.stats = _blank_stats()
         self.category_tree = None
         self.gaps = []
+        self._prev_snapshot = None
+        self.transient_notice = None
         self.state_text = "正在检查环境…"
         self.state_level = "muted"
         self.full_state = ""
@@ -229,10 +233,7 @@ class DouyinWebController:
             else:
                 self.set_phase("done")
                 self.set_state("上次导出批次已完成；点「打开文件夹」查看批次", "text")
-                if self.gaps:
-                    self.hint_text = (
-                        f"待加工 {len(self.gaps):,} 条：明细见批次《导出报告》的待加工一节；"
-                        "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。")
+                self.hint_text = ""
         elif (st.get("collect") or {}).get("gates_ok"):
             self.panel_visible = True
             self.retry_visible = True
@@ -254,12 +255,29 @@ class DouyinWebController:
                 if str(it.get("作品ID") or "").strip() and "语音转写" in str(it.get("原因") or "")
             ]
             has_tr = bool(tr_ids and detect.find_transcribe_script(project))
+            now = time.time()
+            tn = getattr(self, "transient_notice", None)
+            notice_out = None
+            if isinstance(tn, dict):
+                rem_ms = int((float(tn.get("expires_at") or 0) - now) * 1000)
+                if rem_ms > 0:
+                    notice_out = {
+                        "id": tn.get("id") or "",
+                        "text": tn.get("text") or "",
+                        "level": tn.get("level") or "err",
+                        "duration_ms": int(tn.get("duration_ms") or 5000),
+                        "remaining_ms": rem_ms,
+                    }
+                else:
+                    self.transient_notice = None
             return {
                 "app": APP_NAME,
                 "version": VERSION,
                 "dest": self.dest,
                 "frm": self.frm,
                 "to": self.to,
+                "categories": list(getattr(self, "categories", []) or []),
+                "keyword": str(getattr(self, "keyword", "") or ""),
                 "busy": self.busy,
                 "refreshing": self.refreshing,
                 "tr_busy": self.tr_busy,
@@ -289,6 +307,7 @@ class DouyinWebController:
                 "state_text": self.state_text,
                 "state_level": self.state_level,
                 "full_state": self.full_state,
+                "transient_notice": notice_out,
                 "homepage": self._hp_payload_locked(),
             }
 
@@ -507,26 +526,37 @@ class DouyinWebController:
             if not self.busy:
                 self.set_state(("缺少 " + "、".join(missing)) if missing else self.env_message, "err")
 
-    def check_range(self, frm, to):
-        ok, f_val, t_val, _err = engine.parse_range(str(frm or "").strip(), str(to or "").strip())
-        if not ok:
-            with self.lock:
-                self.range_hint = "日期格式 YYYY-MM-DD；留空表示全部"
-                self.range_level = "warn"
-            return {"ok": False, "error": "日期格式 YYYY-MM-DD"}
-        pre = engine.safe_call(engine.preflight, f_val, t_val)
+    def check_range(self, frm, to, categories=None, keyword=None):
         with self.lock:
-            self.frm, self.to = f_val, t_val
+            cur_cats = list(getattr(self, "categories", []) or [])
+            cur_kw = str(getattr(self, "keyword", "") or "")
+        cats = manifest.normalize_categories(cur_cats if categories is None else categories)
+        kw = manifest.normalize_keyword(cur_kw if keyword is None else keyword)
+        ok, f_val, t_val, err = engine.parse_range(str(frm or "").strip(), str(to or "").strip())
+        if not ok:
+            msg = err or "日期格式：YYYY-MM-DD"
+            with self.lock:
+                self.range_hint = msg
+                self.range_level = "warn"
+            return {"ok": False, "error": msg}
+        pre = engine.safe_call(engine.preflight, f_val, t_val, categories=cats, keyword=kw)
+        with self.lock:
+            self.frm, self.to, self.categories, self.keyword = f_val, t_val, cats, kw
             if pre.get("ok"):
-                self.last_preflight = {"key": (f_val, t_val), "at": time.time(), "data": pre}
+                self.last_preflight = {"key": (f_val, t_val, tuple(cats), kw), "at": time.time(), "data": pre}
                 self.category_tree = pre.get("category_tree")
                 n = int(pre.get("in_range") or 0)
+                has_filter = bool(cats or kw)
                 if n:
                     bt = pre.get("by_type") or {}
-                    self.range_hint = f"范围内 {n:,} 条（视频 {bt.get('视频', 0):,} · 图集 {bt.get('图集', 0):,}）；采集仍为全量"
+                    prefix = "符合条件" if has_filter else "范围内"
+                    self.range_hint = f"{prefix} {n:,} 条（视频 {bt.get('视频', 0):,} · 图集 {bt.get('图集', 0):,}）；采集仍为全量"
                     self.range_level = "ok"
                 else:
-                    self.range_hint = "范围内 0 条：换一个日期，或留空导出全部"
+                    self.range_hint = (
+                        "符合条件 0 条：调整日期、类别或关键词，或留空导出全部"
+                        if has_filter else "范围内 0 条：换一个日期，或留空导出全部"
+                    )
                     self.range_level = "warn"
                 if self.restored_stale and not self.busy:
                     self.restored_stale = False
@@ -536,21 +566,20 @@ class DouyinWebController:
                     gn = len(self.gaps)
                     state_suffix = f"待加工 {gn:,}" if gn else "全部就绪"
                     self.set_state(f"当前知识库 · {n:,} 条 · {state_suffix}（上次导出已旧）", "ok")
-                    self.hint_text = (
-                        f"待加工 {gn:,} 条：点右侧「补加工」复制清单或 AI 指令，"
-                        "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。"
-                    ) if gn else ""
+                    self.hint_text = ""
             else:
                 self.range_hint = "留空表示全部；只影响导出的笔记，不影响采集"
                 self.range_level = "muted"
         return pre
 
-    def _preflight_cached(self, frm, to):
+    def _preflight_cached(self, frm, to, categories=None, keyword=""):
+        cats = manifest.normalize_categories(categories)
+        kw = manifest.normalize_keyword(keyword)
         with self.lock:
             c = self.last_preflight
-            if c and c.get("key") == (frm, to) and time.time() - c.get("at", 0) < 30:
+            if c and c.get("key") == (frm, to, tuple(cats), kw) and time.time() - c.get("at", 0) < 30:
                 return c["data"]
-        return engine.safe_call(engine.preflight, frm, to)
+        return engine.safe_call(engine.preflight, frm, to, categories=cats, keyword=kw)
 
     def _on_event(self, e):
         typ = (e or {}).get("type")
@@ -581,10 +610,14 @@ class DouyinWebController:
                     elif state == "skip":
                         self.phase_modes[name] = "done"
 
-    def refresh_data(self, frm, to):
+    def refresh_data(self, frm, to, categories=None, keyword=None):
         with self.lock:
             if self.busy or self.refreshing:
                 return {"ok": False, "error": "忙"}
+            cur_cats = list(getattr(self, "categories", []) or [])
+            cur_kw = str(getattr(self, "keyword", "") or "")
+            cats = manifest.normalize_categories(cur_cats if categories is None else categories)
+            kw = manifest.normalize_keyword(cur_kw if keyword is None else keyword)
             ok, f_val, t_val, err = engine.parse_range(str(frm or "").strip(), str(to or "").strip())
             if not ok:
                 return {"ok": False, "error": err}
@@ -595,20 +628,26 @@ class DouyinWebController:
 
         def work():
             st = engine.safe_call(engine.status)
-            pre = engine.safe_call(engine.preflight, f_val, t_val) if st.get("rows_ok") else None
+            pre = (engine.safe_call(engine.preflight, f_val, t_val, categories=cats, keyword=kw)
+                   if st.get("rows_ok") else None)
             with self.lock:
                 self.refreshing = False
                 self._apply_env_locked(st, preserve_state=True)
                 if pre and pre.get("ok"):
-                    self.frm, self.to = f_val, t_val
-                    self.last_preflight = {"key": (f_val, t_val), "at": time.time(), "data": pre}
+                    self.frm, self.to, self.categories, self.keyword = f_val, t_val, cats, kw
+                    self.last_preflight = {"key": (f_val, t_val, tuple(cats), kw), "at": time.time(), "data": pre}
                     n = int(pre.get("in_range") or 0)
                     bt = pre.get("by_type") or {}
+                    has_filter = bool(cats or kw)
                     if n:
-                        self.range_hint = f"范围内 {n:,} 条（视频 {bt.get('视频', 0):,} · 图集 {bt.get('图集', 0):,}）；采集仍为全量"
+                        prefix = "符合条件" if has_filter else "范围内"
+                        self.range_hint = f"{prefix} {n:,} 条（视频 {bt.get('视频', 0):,} · 图集 {bt.get('图集', 0):,}）；采集仍为全量"
                         self.range_level = "ok"
                     else:
-                        self.range_hint = "范围内 0 条：换一个日期，或留空导出全部"
+                        self.range_hint = (
+                            "符合条件 0 条：调整日期、类别或关键词，或留空导出全部"
+                            if has_filter else "范围内 0 条：换一个日期，或留空导出全部"
+                        )
                         self.range_level = "warn"
                     self.stats = pre.get("stats") or _blank_stats()
                     self.category_tree = pre.get("category_tree")
@@ -619,10 +658,7 @@ class DouyinWebController:
                     gn = len(self.gaps)
                     state_suffix = f"待加工 {gn:,}" if gn else "全部就绪"
                     self.set_state(f"已刷新本地数据 · {n:,} 条 · {state_suffix}", "ok")
-                    self.hint_text = (
-                        f"待加工 {gn:,} 条：点右侧「补加工」复制清单或 AI 指令，"
-                        "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。"
-                    ) if gn else ""
+                    self.hint_text = ""
                 elif not st.get("rows_ok"):
                     self.set_state("已刷新：还没有整理结果，请先点「全仓同步」", "warn")
                 elif pre:
@@ -631,8 +667,11 @@ class DouyinWebController:
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
 
-    def start_sync(self, dest, frm, to, confirm_empty=False, incremental=False):
+    def start_sync(self, dest, frm, to, confirm_empty=False, incremental=False,
+                   categories=None, keyword=""):
         dest = str(dest or "").strip()
+        cats = manifest.normalize_categories(categories)
+        kw = manifest.normalize_keyword(keyword)
         ok, f_val, t_val, err = engine.parse_range(str(frm or "").strip(), str(to or "").strip())
         with self.lock:
             if self.busy:
@@ -643,20 +682,31 @@ class DouyinWebController:
             return {"ok": False, "error": "请先选导出目录"}
         if not ok:
             return {"ok": False, "error": err}
-        pre = self._preflight_cached(f_val, t_val)
+        pre = self._preflight_cached(f_val, t_val, categories=cats, keyword=kw)
         if pre.get("ok") and int(pre.get("in_range") or 0) == 0 and not confirm_empty:
-            msg = ("所选作品发布日期范围内 0 条，仍要快速增量拉取新收藏吗？"
-                   if incremental else "所选作品发布日期范围内 0 条，仍要全量扫描吗？")
+            msg = ("所选筛选条件下 0 条，仍要快速增量拉取新收藏吗？"
+                   if incremental else "所选筛选条件下 0 条，仍要全量扫描吗？")
             return {"ok": False, "needs_confirm": True, "error": msg}
 
         with self.lock:
             self.dest, self.frm, self.to = dest, f_val, t_val
+            self.categories, self.keyword = cats, kw
+            self._prev_snapshot = {
+                "last_batch": self.last_batch,
+                "report": self.report,
+                "stats": {k: dict(v) for k, v in (self.stats or _blank_stats()).items()},
+                "gaps": list(self.gaps or []),
+                "category_tree": getattr(self, "category_tree", None),
+                "state_text": self.state_text,
+                "state_level": self.state_level,
+                "full_state": self.full_state,
+                "hint_text": self.hint_text,
+            }
+            self.transient_notice = None
             self.busy = True
             self.cancel.clear()
             self.restored_stale = False
-            self.last_batch = ""
             self.last_preflight = None
-            self.report = {}
             self.stats = _blank_stats()
             self.category_tree = None
             self.gaps = []
@@ -677,14 +727,18 @@ class DouyinWebController:
                 on_progress=lambda m: self._set_prog_text(m),
                 cancel=self.cancel,
                 incremental=inc_flag,
+                categories=cats,
+                keyword=kw,
             )
             self._finish(r, mode="sync")
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
 
-    def start_export(self, dest, frm, to):
+    def start_export(self, dest, frm, to, categories=None, keyword=""):
         dest = str(dest or "").strip()
+        cats = manifest.normalize_categories(categories)
+        kw = manifest.normalize_keyword(keyword)
         ok, f_val, t_val, err = engine.parse_range(str(frm or "").strip(), str(to or "").strip())
         with self.lock:
             if self.busy:
@@ -695,17 +749,28 @@ class DouyinWebController:
             return {"ok": False, "error": "请先选导出目录"}
         if not ok:
             return {"ok": False, "error": err}
-        pre = self._preflight_cached(f_val, t_val)
+        pre = self._preflight_cached(f_val, t_val, categories=cats, keyword=kw)
         if pre.get("ok") and int(pre.get("in_range") or 0) == 0:
-            return {"ok": False, "error": "所选作品发布日期范围内 0 条，未生成批次。换一个日期，或留空导出全部。"}
+            return {"ok": False, "error": "所选筛选条件下 0 条，未生成批次。调整日期、类别或关键词，或留空导出全部。"}
 
         with self.lock:
             self.dest, self.frm, self.to = dest, f_val, t_val
+            self.categories, self.keyword = cats, kw
+            self._prev_snapshot = {
+                "last_batch": self.last_batch,
+                "report": self.report,
+                "stats": {k: dict(v) for k, v in (self.stats or _blank_stats()).items()},
+                "gaps": list(self.gaps or []),
+                "category_tree": getattr(self, "category_tree", None),
+                "state_text": self.state_text,
+                "state_level": self.state_level,
+                "full_state": self.full_state,
+                "hint_text": self.hint_text,
+            }
+            self.transient_notice = None
             self.busy = True
             self.cancel.clear()
             self.restored_stale = False
-            self.last_batch = ""
-            self.report = {}
             self.stats = _blank_stats()
             self.category_tree = None
             self.gaps = []
@@ -722,6 +787,8 @@ class DouyinWebController:
                 engine.export_only, dest, f_val, t_val,
                 on_event=self._on_event,
                 on_progress=lambda m: self._set_prog_text(m),
+                categories=cats,
+                keyword=kw,
             )
             self._finish(r, mode="export")
 
@@ -733,6 +800,18 @@ class DouyinWebController:
             if self.busy or not self.last_batch:
                 return {"ok": False, "error": "没有可续跑的批次"}
             batch = self.last_batch
+            self._prev_snapshot = {
+                "last_batch": self.last_batch,
+                "report": self.report,
+                "stats": {k: dict(v) for k, v in (self.stats or _blank_stats()).items()},
+                "gaps": list(self.gaps or []),
+                "category_tree": getattr(self, "category_tree", None),
+                "state_text": self.state_text,
+                "state_level": self.state_level,
+                "full_state": self.full_state,
+                "hint_text": self.hint_text,
+            }
+            self.transient_notice = None
             self.busy = True
             self.cancel.clear()
             self.stats = _blank_stats()
@@ -769,23 +848,28 @@ class DouyinWebController:
     def _finish(self, payload, mode="sync"):
         p = payload or {}
         with self.lock:
+            prev = getattr(self, "_prev_snapshot", None) or {}
+            self._prev_snapshot = None
             self.busy = False
             self.progress = {"value": 1, "max": 1, "indeterminate": False}
             if p.get("ok") and p.get("unchanged"):
+                if not self.last_batch and prev.get("last_batch"):
+                    self.last_batch = prev["last_batch"]
+                if not self.report and prev.get("report"):
+                    self.report = prev["report"]
                 if p.get("stats"):
                     self.stats = p["stats"]
+                elif prev.get("stats"):
+                    self.stats = prev["stats"]
                 if p.get("gaps") is not None:
                     self.gaps = p["gaps"]
                 self.set_phase("done")
                 self.env_message = ""
                 ct = int(p.get("collect_total") or 0)
-                gn = int(p.get("gap_count") or 0)
                 self.set_state(f"无变动 · 收藏 {ct:,} 条（0 新增 / 0 取消），未生成重复批次", "ok")
-                self.hint_text = (
-                    f"待加工 {gn:,} 条：点右侧「补加工」复制清单或 AI 指令，补齐后点「刷新数据」核对状态。"
-                ) if gn else ""
+                self.hint_text = ""
             elif p.get("ok"):
-                self.last_batch = p.get("batch_path") or self.last_batch
+                self.last_batch = p.get("batch_path") or self.last_batch or prev.get("last_batch") or ""
                 _save_prefs(last_batch=self.last_batch)
                 if p.get("stats"):
                     self.stats = p["stats"]
@@ -797,7 +881,12 @@ class DouyinWebController:
                     self.phase_modes["export"] = "done"
                     self.phase_modes["done"] = "done"
                 self.env_message = ""
-                self.report = p.get("report") or {}
+                if p.get("report"):
+                    self.report = p["report"]
+                elif mode == "export" and prev.get("report"):
+                    self.report = prev["report"]
+                elif not self.report and prev.get("report"):
+                    self.report = prev["report"]
                 total = int(p.get("total") or 0)
                 gn = int(p.get("gap_count") or 0)
                 state_suffix = f"待加工 {gn:,}" if gn else "全部就绪"
@@ -808,10 +897,26 @@ class DouyinWebController:
                 else:
                     new = int(p.get("new_count") or 0)
                     self.set_state(f"完成 · {total:,} 条 · 新增 {new:,} · {state_suffix}", "ok")
-                self.hint_text = (
-                    f"待加工 {gn:,} 条：明细见批次《导出报告》的待加工一节；"
-                    "补齐后点「刷新数据」核对状态，或点「导出文件夹」写出新批次。"
-                ) if gn else ""
+                self.hint_text = ""
+            elif p.get("cancelled") or self.cancel.is_set():
+                if prev:
+                    self.last_batch = prev.get("last_batch") or self.last_batch
+                    self.report = prev.get("report") or self.report
+                    self.stats = prev.get("stats") or self.stats
+                    self.gaps = prev.get("gaps") if prev.get("gaps") is not None else self.gaps
+                    self.category_tree = prev.get("category_tree")
+                    self.hint_text = prev.get("hint_text") or ""
+                    self.set_state(prev.get("state_text") or "已就绪", prev.get("state_level") or "ok")
+                else:
+                    self.set_state("已就绪", "ok")
+                self.retry_visible = False
+                self.transient_notice = {
+                    "id": f"stop-{int(time.time() * 1000)}",
+                    "text": p.get("error") or "已停止本轮整理；已采集的原始数据保留在项目里，未生成交付。",
+                    "level": "err",
+                    "duration_ms": 5000,
+                    "expires_at": time.time() + 5.0,
+                }
             else:
                 self.set_state(p.get("error") or "操作失败", "err")
                 batch = p.get("batch_path")
@@ -1128,16 +1233,22 @@ class _Handler(BaseHTTPRequestHandler):
             return
         data = self._read_json()
         if path == "/api/range-check":
-            self._send_json(200, self.controller.check_range(data.get("frm"), data.get("to")))
+            self._send_json(200, self.controller.check_range(
+                data.get("frm"), data.get("to"),
+                categories=data.get("categories"), keyword=data.get("keyword")))
         elif path == "/api/sync":
             self._send_json(200, self.controller.start_sync(
                 data.get("dest"), data.get("frm"), data.get("to"),
-                bool(data.get("confirm_empty")), bool(data.get("incremental"))))
+                bool(data.get("confirm_empty")), bool(data.get("incremental")),
+                categories=data.get("categories"), keyword=data.get("keyword") or ""))
         elif path == "/api/export":
             self._send_json(200, self.controller.start_export(
-                data.get("dest"), data.get("frm"), data.get("to")))
+                data.get("dest"), data.get("frm"), data.get("to"),
+                categories=data.get("categories"), keyword=data.get("keyword") or ""))
         elif path == "/api/refresh":
-            self._send_json(200, self.controller.refresh_data(data.get("frm"), data.get("to")))
+            self._send_json(200, self.controller.refresh_data(
+                data.get("frm"), data.get("to"),
+                categories=data.get("categories"), keyword=data.get("keyword")))
         elif path == "/api/retry":
             self._send_json(200, self.controller.start_retry())
         elif path == "/api/stop":
