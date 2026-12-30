@@ -2,6 +2,13 @@
 
 > 最近 3 个版本的变更说明见 [README.md](README.md)。
 
+## V0.2.8 本版变更
+
+修复设置页展开「高级 · MCP 接入」时的垂直截断问题：
+
+- **滚动容器约束**：`.shell` 收敛为 `height: 100vh; overflow: hidden;`，`.view` 增加 `flex: 0 1 auto; min-height: 0; overflow-y: auto;` 与 `.view[hidden] { display: none; }`，主视图仍自适应收缩，设置页超长平滑滚动不裁切
+- **展开体验与回归门禁**：`syncHeight()` 软上限 `760 → 860`，展开 MCP 时自动滚动至设置页底部确保代码框与按钮立即可见，`verify_web_ui.py` 新增滚动容器 CSS 回归断言
+
 ## V0.2.7 本版变更
 
 同步最新设计语言规范（《用量统计面板 · 设计语言拆解》`v3.3 · build.7` / 《高维 UI 设计体系》`v2.7.3`）：

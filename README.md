@@ -6,7 +6,7 @@
 
 采集 · 账号硬校验 · 增量对比 · 两级分类 · Excel/CSV · Obsidian · 体检 · 入库报告
 
-![Version](https://img.shields.io/badge/version-V0.3.0-19c8b9.svg)
+![Version](https://img.shields.io/badge/version-V0.3.1-19c8b9.svg)
 ![Platform](https://img.shields.io/badge/platform-Windows-brightgreen.svg)
 ![Python](https://img.shields.io/badge/Python-3.12-3776ab.svg)
 ![GUI](https://img.shields.io/badge/GUI-WebView2%20%2B%20Tkinter-19c8b9.svg)
@@ -28,6 +28,14 @@
 它不是一个独立的采集器：采集与重建调用你本机已有的抖音项目（TikTokDownloader 二次开发版）
 及其 `.venv`，客户端只负责编排、门禁与交付。**Cookie 不复制、不上传**，仍留在原项目里。
 
+## V0.3.1 本版变更
+
+融合内置「浏览文件」通用画廊与纯净 UKE 知识检索双引擎，并完成核心模块薄门面拆分：
+
+- **抖音收藏资料库 × 纯净 UKE**：新增 `src/uke_viewer.py` 轻量桥接，设置页「打开知识库」与导出批次「打开资料库」默认唤起 UKE 单源纯净只读视图（无 UKE 时平滑回退内置画廊 / Obsidian / 资源管理器，并始终保留原文件夹入口）
+- **主页日更 × 内置「浏览文件」通用画廊**：逐字节同源复用通用画廊引擎，支持单目标与多创作者联合浏览；移除多层文件夹卡片，自动解析抖音标准命名与 `aweme_id` 上传时间戳并默认倒序平铺；多图图文支持悬停划片快速切图，单帧实况与视频悬停带防抖动态预览
+- **核心薄门面拆分与回归守卫**：`engine.py` 与 `homepage_monitor.py` 拆分为薄门面 + 子包，修复单边日期断言；离线单测扩至 **151/151 PASS**（0 `ResourceWarning`）
+
 ## V0.3.0 本版变更
 
 升级「导出内容」三条件 AND 联合筛选、修复单侧日期选择，并全面精简状态提醒与弹窗操作：
@@ -47,14 +55,7 @@
 - **主页日更方案 A（悬停线性图标 + 细线列表）**：去除重复圆角小卡片与常驻实底按钮墙，右侧改为 `grid-area: 1 / 1` 同位双态槽（常态静默展示文件数/下次时间，悬停或聚焦淡入 `↻ / 📁 / ✎` 三颗无底微图标），并增加签名缓存防轮询闪烁
 - **6 处光学对齐微调**：图文胶囊不对称内边距与汉字中线圆点补偿、大号 KPI 数字光学左挂齐、日历按钮同心圆角 `6px`、折叠三角重心微移、表单提示对齐输入框文字起点（`102px`）
 
-## V0.2.8 本版变更
-
-修复设置页展开「高级 · MCP 接入」时的垂直截断问题：
-
-- **滚动容器约束**：`.shell` 收敛为 `height: 100vh; overflow: hidden;`，`.view` 增加 `flex: 0 1 auto; min-height: 0; overflow-y: auto;` 与 `.view[hidden] { display: none; }`，主视图仍自适应收缩，设置页超长平滑滚动不裁切
-- **展开体验与回归门禁**：`syncHeight()` 软上限 `760 → 860`，展开 MCP 时自动滚动至设置页底部确保代码框与按钮立即可见，`verify_web_ui.py` 新增滚动容器 CSS 回归断言
-
-> 更早版本变更（V0.1.4–V0.2.7）已收拢至 [CHANGELOG.md](CHANGELOG.md)。
+> 更早版本变更（V0.1.4–V0.2.8）已收拢至 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 主要功能
 
@@ -161,12 +162,12 @@ export-<范围>-<时间戳>/
 
 ## 下载安装
 
-当前版本 **V0.3.0**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
+当前版本 **V0.3.1**。前往 [Releases](https://github.com/shaoboqian-arch/douyin-ai-knowledge-client/releases/latest) 下载：
 
 | 安装包 | 说明 |
 |:---|:---|
-| `*-Setup-V0.3.0.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
-| `*-V0.3.0-portable.zip` | 解压后双击即用，不写注册表 |
+| `*-Setup-V0.3.1.exe` | 创建快捷方式与卸载项，默认装到 `%LOCALAPPDATA%\抖音收藏整理`，不需要管理员权限 |
+| `*-V0.3.1-portable.zip` | 解压后双击即用，不写注册表 |
 
 **前置条件**
 
