@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import config
 import detect
@@ -19,13 +19,16 @@ import homepage_monitor
 import kbreport
 import manifest
 import mcp_config as mcpcfg
+import media_gallery
 import pipeline
+import uke_viewer
 from common import (
     APP_NAME, PHASES, VERSION, app_dir, build_ai_patch_prompt,
     data_dir, format_gap_rows, gap_heading, is_frozen, prefs_path, strip_gap_prefix,
 )
 
 GROUPS = (("video", "视频"), ("album", "图集"), ("ai", "其中 · AI 笔记"))
+_GALLERY_BOOT_LOCK = threading.Lock()
 
 
 def _ui_dir():
@@ -79,6 +82,219 @@ def _blank_stats():
     return {g: {"total": 0, "ok": 0, "gap": 0} for g, _ in GROUPS}
 
 
+def _load_cfg_safe():
+    try:
+        cfg = config.load()
+        return cfg if isinstance(cfg, dict) else {}
+    except Exception:
+        return {}
+
+
+def _ensure_gallery_manager(ctrl):
+    """惰性创建并复用画廊管理器（兼容 object.__new__ 绕过 __init__ 的控制器）。"""
+    mgr = getattr(ctrl, "_gallery_mgr", None)
+    if mgr is None:
+        with _GALLERY_BOOT_LOCK:
+            mgr = getattr(ctrl, "_gallery_mgr", None)
+            if mgr is None:
+                mgr = media_gallery.GalleryManager()
+                try:
+                    ctrl._gallery_mgr = mgr
+                except Exception:
+                    pass
+    return mgr
+
+
+def _gallery_runtime_url(ctrl, sid, mgr=None, group=""):
+    """优先复用主服务已挂载的画廊路由；未挂载时惰性拉起 127.0.0.1 临时画廊服务。"""
+    mgr = mgr or _ensure_gallery_manager(ctrl)
+    qs = {"sid": sid}
+    with _GALLERY_BOOT_LOCK:
+        base = getattr(ctrl, "_gallery_base_url", "") or ""
+        tok = getattr(ctrl, "_gallery_token", "") or ""
+        if not base:
+            srv, port, srv_tok = media_gallery.create_gallery_server(manager=mgr)
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            ctrl._gallery_local_srv = srv
+            base = f"http://127.0.0.1:{port}"
+            tok = srv_tok
+            ctrl._gallery_base_url = base
+            ctrl._gallery_token = tok
+        if tok:
+            qs["token"] = tok
+        if group:
+            qs["group"] = group
+        return f"{base}/gallery/?{urlencode(qs)}"
+
+
+def _try_open_gallery(ctrl, roots, title, profile, initial_group=""):
+    """注册根目录并拉起内置画廊窗口；成功返回 (True, url, sid)，失败返回 (False, '', '')。"""
+    try:
+        if not os.path.isfile(media_gallery.gallery_index_html_path()):
+            return False, "", ""
+        mgr = _ensure_gallery_manager(ctrl)
+        sid = mgr.register_roots(
+            roots, title=title, profile=profile, initial_group=initial_group
+        )
+        url = _gallery_runtime_url(ctrl, sid, mgr, group=initial_group)
+        if media_gallery.open_gallery_window(url, title=title):
+            return True, url, sid
+    except Exception:
+        pass
+    return False, "", ""
+
+
+def _open_via_explorer(path):
+    try:
+        os.startfile(path)
+        return {"ok": True, "via": "explorer"}
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def _uke_dir_from_cfg():
+    return str(_load_cfg_safe().get("uke_dir") or "").strip()
+
+
+def _impl_open_batch(ctrl, mode="uke"):
+    """路由 /api/open-folder：默认 UKE → 内置画廊（profile=folder）→ 资源管理器。"""
+    p = str(getattr(ctrl, "last_batch", "") or "").strip()
+    if not p or not os.path.isdir(p):
+        return {"ok": False, "error": "目录不存在"}
+    mode = str(mode or "uke").strip().lower()
+    if mode == "explorer":
+        return _open_via_explorer(p)
+    if mode == "uke":
+        try:
+            res = uke_viewer.open_vault_dir_in_uke(
+                p, uke_dir=_uke_dir_from_cfg(), title="抖音收藏资料库"
+            )
+        except Exception:
+            res = {"ok": False}
+        if isinstance(res, dict) and res.get("ok"):
+            out = {"ok": True, "via": "uke"}
+            if res.get("url"):
+                out["url"] = res["url"]
+            return out
+    ok, url, sid = _try_open_gallery(
+        ctrl, [p], title="抖音收藏导出批次", profile="folder"
+    )
+    if ok:
+        return {"ok": True, "via": "gallery", "url": url, "sid": sid}
+    return _open_via_explorer(p)
+
+
+def _open_kb_fallback(kb):
+    try:
+        if detect.open_in_obsidian(kb):
+            return {"ok": True, "via": "obsidian"}
+    except Exception:
+        pass
+    return _open_via_explorer(kb)
+
+
+def _impl_open_kb(ctrl, kb_dir="", mode="uke"):
+    """路由 /api/settings/open-kb：默认 UKE 纯净视图 → Obsidian → 资源管理器。"""
+    kb = str(kb_dir or "").strip()
+    if not kb:
+        cfg = _load_cfg_safe()
+        kb = str(cfg.get("kb_dir") or "").strip() or detect.detect_kb_dir(
+            str(cfg.get("project_dir") or "")
+        )
+    if not kb or not os.path.isdir(kb):
+        return {"ok": False, "error": "知识库目录不可用"}
+    mode = str(mode or "uke").strip().lower()
+    if mode == "explorer":
+        return _open_via_explorer(kb)
+    if mode == "obsidian":
+        return _open_kb_fallback(kb)
+    try:
+        res = uke_viewer.open_douyin_kb_in_uke(
+            uke_dir=_uke_dir_from_cfg(), title="抖音收藏资料库"
+        )
+    except Exception:
+        res = {"ok": False}
+    if isinstance(res, dict) and res.get("ok"):
+        return {"ok": True, "via": "uke"}
+    return _open_kb_fallback(kb)
+
+
+def _impl_homepage_open_folder(ctrl, dest, name="", mode="gallery"):
+    """路由 /api/homepage/open-folder：默认内置画廊（profile=douyin），可指定 explorer。"""
+    p = str(dest or "").strip()
+    if not p or not os.path.isdir(p):
+        return {"ok": False, "error": "目录不存在"}
+    mode = str(mode or "gallery").strip().lower()
+    if mode == "explorer":
+        return _open_via_explorer(p)
+    title = str(name or "").strip() or os.path.basename(os.path.normpath(p)) or p
+    ok, url, sid = _try_open_gallery(ctrl, [p], title=title, profile="douyin")
+    if ok:
+        return {"ok": True, "via": "gallery", "url": url, "sid": sid}
+    return _open_via_explorer(p)
+
+
+def _homepage_target_dir_map(cfg, hp):
+    """从主页日更快照提取各目标实际落盘目录（取不到快照时回退 target.dest）。"""
+    snap_targets = []
+    try:
+        snap = homepage_monitor.refresh_counts(cfg) or {}
+        snap_targets = snap.get("targets") or []
+    except Exception:
+        snap_targets = []
+    snap_map = {
+        str(t.get("id")): t for t in snap_targets if isinstance(t, dict) and t.get("id")
+    }
+    out = []
+    for t in hp.get("targets") or []:
+        dest = str(t.get("dest") or "").strip()
+        st = snap_map.get(str(t.get("id") or "")) or {}
+        tdir = str(st.get("target_dir") or "").strip()
+        local = tdir if (tdir and os.path.isdir(tdir)) else dest
+        if local and os.path.isdir(local):
+            out.append((str(t.get("id") or ""), os.path.realpath(local)))
+    return out
+
+
+def _impl_homepage_open_gallery(ctrl, initial_target_id="", initial_group=""):
+    """路由 /api/homepage/open-gallery：把全部实际存在的日更目录聚合成多根画廊。"""
+    cfg = _load_cfg_safe()
+    hp = config.normalize_homepage_monitor(cfg.get("homepage_monitor"))
+    pairs = _homepage_target_dir_map(cfg, hp)
+    dirs = []
+    dir_owner = {}
+    for tid, real_dir in pairs:
+        key = os.path.normcase(real_dir)
+        if key in dir_owner:
+            continue
+        dir_owner[key] = len(dirs)
+        dirs.append(real_dir)
+    if not dirs:
+        return {"ok": False, "error": "暂无已存在的本地日更目录"}
+
+    initial_group = str(initial_group or "").strip()
+    if not initial_group and initial_target_id:
+        wanted = str(initial_target_id)
+        for idx, (tid, real_dir) in enumerate(pairs):
+            if tid == wanted and os.path.normcase(real_dir) in dir_owner:
+                initial_group = f"@{dir_owner[os.path.normcase(real_dir)]}"
+                break
+
+    ok, url, sid = _try_open_gallery(
+        ctrl, dirs, title="主页日更画廊", profile="douyin", initial_group=initial_group
+    )
+    if ok:
+        return {
+            "ok": True, "via": "gallery", "url": url, "sid": sid,
+            "count": len(dirs), "roots": list(dirs), "initial_group": initial_group,
+        }
+    res = _open_via_explorer(dirs[0])
+    if res.get("ok"):
+        res["count"] = len(dirs)
+    return res
+
+
 class DouyinWebController:
     def __init__(self):
         self.lock = threading.Lock()
@@ -124,6 +340,10 @@ class DouyinWebController:
         self.last_preflight = None
         self.relogin_busy = False
         self.relogin_msg = ""
+        self._gallery_mgr = None
+        self._gallery_local_srv = None
+        self._gallery_base_url = ""
+        self._gallery_token = ""
 
         # 主页日更状态
         self.hp_cancel = threading.Event()
@@ -491,6 +711,24 @@ class DouyinWebController:
 
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
+
+    def _ensure_gallery_manager(self):
+        return _ensure_gallery_manager(self)
+
+    def _gallery_runtime_url(self, sid, mgr=None):
+        return _gallery_runtime_url(self, sid, mgr)
+
+    def open_folder(self, mode="uke"):
+        return _impl_open_batch(self, mode=mode)
+
+    def open_kb(self, kb_dir="", mode="uke"):
+        return _impl_open_kb(self, kb_dir=kb_dir, mode=mode)
+
+    def homepage_open_folder(self, dest, name="", mode="gallery"):
+        return _impl_homepage_open_folder(self, dest, name=name, mode=mode)
+
+    def homepage_open_gallery(self, initial_target_id="", initial_group=""):
+        return _impl_homepage_open_gallery(self, initial_target_id, initial_group)
 
     def refresh_env(self, preserve_state=False):
         payload = engine.safe_call(engine.status)
@@ -1063,6 +1301,7 @@ class DouyinWebController:
             "relogin_busy": self.relogin_busy,
             "relogin_msg": self.relogin_msg,
             "auto_refresh_on_start": bool(cfg.get("auto_refresh_on_start", True)),
+            "uke_dir": str(cfg.get("uke_dir") or ""),
             "homepage_monitor": config.normalize_homepage_monitor(cfg.get("homepage_monitor")),
         }
 
@@ -1076,6 +1315,8 @@ class DouyinWebController:
         cfg["kb_enabled"] = kb_on
         if "auto_refresh_on_start" in data:
             cfg["auto_refresh_on_start"] = bool(data.get("auto_refresh_on_start"))
+        if "uke_dir" in data and isinstance(data.get("uke_dir"), str):
+            cfg["uke_dir"] = data["uke_dir"].strip()
         hp = config.normalize_homepage_monitor(cfg.get("homepage_monitor"))
         if "hp_enabled" in data:
             hp["enabled"] = bool(data.get("hp_enabled"))
@@ -1142,9 +1383,19 @@ class _Handler(BaseHTTPRequestHandler):
     controller = None
     token = ""
     ui_root = ""
+    gallery_manager = None
 
     def log_message(self, format, *args):
         return
+
+    def _get_gallery_manager(self):
+        mgr = getattr(self, "gallery_manager", None)
+        if mgr is None and self.controller is not None:
+            mgr = getattr(self.controller, "_gallery_mgr", None)
+        if mgr is None:
+            mgr = _ensure_gallery_manager(self.controller) if self.controller is not None else media_gallery.GalleryManager()
+        self.gallery_manager = mgr
+        return mgr
 
     def _send_json(self, code, obj):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -1204,6 +1455,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if media_gallery.is_gallery_path(path):
+            media_gallery.dispatch_gallery_get(self, self._get_gallery_manager(), token=self.token)
+            return
         if path.startswith("/api/"):
             if not self._check_token():
                 self._send_json(403, {"ok": False, "error": "unauthorized"})
@@ -1223,8 +1477,19 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._serve_static(path)
 
+    def do_HEAD(self):
+        path = urlparse(self.path).path
+        if media_gallery.is_gallery_path(path):
+            media_gallery.dispatch_gallery_get(self, self._get_gallery_manager(), token=self.token)
+            return
+        self.send_error(404)
+
     def do_POST(self):
         path = urlparse(self.path).path
+        if path.startswith("/api/gallery/"):
+            data = self._read_json()
+            media_gallery.dispatch_gallery_post(self, data, self._get_gallery_manager(), token=self.token)
+            return
         if not path.startswith("/api/"):
             self.send_error(404)
             return
@@ -1254,12 +1519,11 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/api/stop":
             self._send_json(200, self.controller.stop())
         elif path == "/api/open-folder":
-            p = self.controller.last_batch
-            if p and os.path.isdir(p):
-                os.startfile(p)
-                self._send_json(200, {"ok": True})
+            if callable(getattr(self.controller, "open_folder", None)):
+                res = self.controller.open_folder(mode=data.get("mode") or "uke")
             else:
-                self._send_json(200, {"ok": False, "error": "目录不存在"})
+                res = _impl_open_batch(self.controller, mode=data.get("mode") or "uke")
+            self._send_json(200, res)
         elif path == "/api/open-work":
             project = (config.load().get("project_dir") or "").strip()
             p = os.path.join(project, "work") if project else ""
@@ -1280,13 +1544,13 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 self._send_json(200, {"ok": False, "error": "没找到 TikTokDownloader；请用「浏览…」指定"})
         elif path == "/api/settings/open-kb":
-            kb = str(data.get("kb_dir") or "").strip()
-            if kb and os.path.isdir(kb):
-                if not detect.open_in_obsidian(kb):
-                    os.startfile(kb)
-                self._send_json(200, {"ok": True})
+            kb_dir = str(data.get("kb_dir") or "").strip()
+            mode = str(data.get("mode") or "uke")
+            if callable(getattr(self.controller, "open_kb", None)):
+                res = self.controller.open_kb(kb_dir=kb_dir, mode=mode)
             else:
-                self._send_json(200, {"ok": False, "error": "知识库目录不可用"})
+                res = _impl_open_kb(self.controller, kb_dir=kb_dir, mode=mode)
+            self._send_json(200, res)
         elif path == "/api/settings/refresh-cookie":
             self._send_json(200, self.controller.refresh_cookie(data.get("project_dir")))
         elif path == "/api/settings/write-mcp":
@@ -1311,12 +1575,27 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/api/homepage/target/delete":
             self._send_json(200, self.controller.homepage_delete_target(str(data.get("id") or "")))
         elif path == "/api/homepage/open-folder":
-            p = str(data.get("dest") or "").strip()
-            if p and os.path.isdir(p):
-                os.startfile(p)
-                self._send_json(200, {"ok": True})
+            dest = str(data.get("dest") or "").strip()
+            name = str(data.get("name") or "")
+            mode = str(data.get("mode") or "gallery")
+            if callable(getattr(self.controller, "homepage_open_folder", None)):
+                res = self.controller.homepage_open_folder(dest, name=name, mode=mode)
             else:
-                self._send_json(200, {"ok": False, "error": "目录不存在"})
+                res = _impl_homepage_open_folder(self.controller, dest, name=name, mode=mode)
+            self._send_json(200, res)
+        elif path == "/api/homepage/open-gallery":
+            initial_target_id = str(data.get("initial_target_id") or "").strip()
+            initial_group = str(data.get("initial_group") or "").strip()
+            if callable(getattr(self.controller, "homepage_open_gallery", None)):
+                res = self.controller.homepage_open_gallery(
+                    initial_target_id=initial_target_id, initial_group=initial_group
+                )
+            else:
+                res = _impl_homepage_open_gallery(
+                    self.controller, initial_target_id=initial_target_id,
+                    initial_group=initial_group,
+                )
+            self._send_json(200, res)
         elif path == "/api/homepage/relogin":
             self._send_json(200, self.controller.homepage_relogin())
         else:
@@ -1327,14 +1606,21 @@ def create_server(controller=None, token=None):
     ctrl = controller or DouyinWebController()
     tok = token or secrets.token_urlsafe(24)
     ui_dir_path = _ui_dir()
+    mgr = _ensure_gallery_manager(ctrl)
 
     class BoundHandler(_Handler):
         controller = ctrl
         token = tok
         ui_root = ui_dir_path
+        gallery_manager = mgr
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), BoundHandler)
     port = srv.server_address[1]
+    try:
+        ctrl._gallery_base_url = f"http://127.0.0.1:{port}"
+        ctrl._gallery_token = tok
+    except Exception:
+        pass
     return srv, port, tok, ctrl
 
 

@@ -233,6 +233,7 @@
     $("btn-report").hidden = !d.has_report;
     $("btn-retry").hidden = !(d.retry_visible && d.has_folder && !d.busy);
     $("btn-open").hidden = !d.has_folder;
+    $("btn-open-folder").hidden = !d.has_folder;
 
     $("panel").hidden = !d.panel_visible;
     if (d.panel_visible) {
@@ -566,6 +567,8 @@
     runBtn.classList.toggle("btn-key", !hp.busy);
     runBtn.disabled = false;
     $("btn-hp-refresh").disabled = Boolean(hp.busy);
+    const hpGalleryBtn = $("btn-hp-gallery");
+    if (hpGalleryBtn) hpGalleryBtn.disabled = !targets.some((t) => Boolean(t.dest_exists));
 
     const stEl = $("hp-status-text");
     const stText = hp.relogin_busy
@@ -737,11 +740,22 @@
       const btnOpen = document.createElement("button");
       btnOpen.type = "button";
       btnOpen.className = "hp-icon-btn";
-      btnOpen.title = "打开本地目录";
-      btnOpen.setAttribute("aria-label", "打开本地目录");
+      btnOpen.title = "以画廊打开（右键在资源管理器打开）";
+      btnOpen.setAttribute("aria-label", "以画廊打开本地目录");
       btnOpen.disabled = !t.dest_exists;
       btnOpen.appendChild(makeHpIcon("open"));
-      btnOpen.addEventListener("click", () => api("/api/homepage/open-folder", { dest: t.target_dir || t.dest || "" }));
+      btnOpen.addEventListener("click", async () => {
+        const res = await api("/api/homepage/open-folder", {
+          dest: t.target_dir || t.dest || "", name: t.name || "", mode: "gallery",
+        });
+        if (res && res.ok === false) showModal("无法打开目录", res.error || "");
+      });
+      btnOpen.addEventListener("contextmenu", async (ev) => {
+        ev.preventDefault();
+        await api("/api/homepage/open-folder", {
+          dest: t.target_dir || t.dest || "", mode: "explorer",
+        });
+      });
       const btnEdit = document.createElement("button");
       btnEdit.type = "button";
       btnEdit.className = "hp-icon-btn";
@@ -1175,7 +1189,18 @@
     if (!res.ok) showModal("无法续跑", res.error || "");
     else pollOnce();
   });
-  $("btn-open").addEventListener("click", () => api("/api/open-folder", {}));
+  $("btn-open").addEventListener("click", async () => {
+    const res = await api("/api/open-folder", {});
+    if (res && res.ok === false) showModal("无法打开批次", res.error || "");
+  });
+  $("btn-open").addEventListener("contextmenu", async (ev) => {
+    ev.preventDefault();
+    await api("/api/open-folder", { mode: "explorer" });
+  });
+  $("btn-open-folder").addEventListener("click", async () => {
+    const res = await api("/api/open-folder", { mode: "explorer" });
+    if (res && res.ok === false) showModal("无法打开文件夹", res.error || "");
+  });
   function normalizeReportText(text) {
     return String(text || "").replace(/待判定/g, "待加工（缺 AI 判定）");
   }
@@ -1426,7 +1451,14 @@
     const p = await pickFolder("选择 Obsidian 知识库目录", $("set-kb").value.trim());
     if (p) $("set-kb").value = p;
   });
-  $("btn-set-open-kb").addEventListener("click", () => api("/api/settings/open-kb", { kb_dir: $("set-kb").value.trim() }));
+  $("btn-set-open-kb").addEventListener("click", async () => {
+    const res = await api("/api/settings/open-kb", { kb_dir: $("set-kb").value.trim(), mode: "uke" });
+    if (res && res.ok === false) showModal("无法打开知识库", res.error || "");
+  });
+  $("btn-set-open-kb").addEventListener("contextmenu", async (ev) => {
+    ev.preventDefault();
+    await api("/api/settings/open-kb", { kb_dir: $("set-kb").value.trim(), mode: "explorer" });
+  });
   $("btn-set-acct").addEventListener("click", () => {
     const s = state.settingsData || {};
     showModal("当前账号", `昵称：${s.expect_nickname || "未设置"}\n\nsec_uid：\n${s.expect_sec_uid || "（未设置）"}`);
@@ -1500,6 +1532,10 @@
     const res = await api("/api/homepage/relogin", {});
     if (!res.ok) showModal("无法续登", res.error || "");
     else pollOnce();
+  });
+  $("btn-hp-gallery").addEventListener("click", async () => {
+    const res = await api("/api/homepage/open-gallery", {});
+    if (!res.ok) showModal("无法打开画廊", res.error || "");
   });
   $("btn-hp-add").addEventListener("click", () => openTargetModal(null));
   $("btn-hp-pick-dest").addEventListener("click", async () => {

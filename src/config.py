@@ -30,6 +30,7 @@ DEFAULTS = {
     "kb_dir": "",           # Obsidian 知识库目录；空 = 从 gen_obsidian.py / audit_obsidian.py 读取
     "kb_enabled": True,     # 整理后是否重建 Obsidian 知识库（需本机装 Obsidian 并有库）
     "obsidian_exe": "",     # Obsidian 主程序；空 = 自动检测
+    "uke_dir": "",          # UKE 知识中枢仓库目录；空 = 环境变量与相邻目录自动探测
     "expect_sec_uid": "",   # 账号硬校验用：必须是这个账号
     "expect_nickname": "",
     "dest": "",             # 默认交付目录

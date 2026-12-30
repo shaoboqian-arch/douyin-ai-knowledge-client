@@ -150,6 +150,8 @@ def build_exe():
         "--hidden-import", "subcat",
         "--hidden-import", "homepage_monitor",
         "--hidden-import", "web_ui",
+        "--hidden-import", "media_gallery",
+        "--hidden-import", "uke_viewer",
         *add_data(host_bin, "host"),
         *add_data(ui_dir, "ui"),
         *add_data(ico, "."),
