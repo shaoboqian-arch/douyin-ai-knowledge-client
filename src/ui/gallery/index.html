@@ -300,6 +300,18 @@ html[data-theme="light"] .mcard { box-shadow: var(--shadow-soft), inset 0 0.5px 
 .badge-pill.warn { color: #FFCC00; }
 .badge-pill.live { background: rgba(115, 249, 76, 0.86); color: #062005; font-weight: 700; letter-spacing: 0.3px; }
 
+.scrub-bar {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 5;
+  display: flex; gap: 2px; opacity: 0; pointer-events: none;
+  transition: opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mcard:hover .scrub-bar.active { opacity: 1; }
+.scrub-seg {
+  flex: 1; height: 2px; border-radius: var(--radius-cell, 2px);
+  background: rgba(255, 255, 255, 0.32); overflow: hidden;
+}
+.scrub-seg.on { background: #FFFFFF; }
+
 .card-acts { position: absolute; top: 7px; right: 7px; display: flex; gap: 4px; z-index: 4; }
 .card-act {
   width: 26px; height: 26px; border: 0; border-radius: var(--radius-pill); padding: 0;
@@ -958,16 +970,32 @@ audio.th-audio { width: 100%; }
   const CAT_LABEL = { pdf: "PDF 文档", word: "Word 文档", excel: "表格文件", ppt: "演示文稿", markdown: "Markdown", text: "文本数据", html: "网页文件", archive_zip: "压缩归档", other: "其他文件" };
 
   function bindThumbFallback(img, origPath, fallbackBox) {
-    let swapped = false;
+    img.dataset.origPath = origPath || "";
+    img.dataset.swapped = "0";
     img.addEventListener("error", () => {
-      if (!swapped) {
-        swapped = true;
-        img.src = fileUrl(origPath);
+      if (img.dataset.swapped !== "1") {
+        img.dataset.swapped = "1";
+        img.src = fileUrl(img.dataset.origPath || origPath);
       } else {
         img.style.display = "none";
         if (fallbackBox) fallbackBox.classList.remove("hidden");
       }
     });
+  }
+
+  function extractCardFrames(it) {
+    if (!Array.isArray(it.items) || it.items.length < 2) return [];
+    const paths = [];
+    for (const f of it.items) {
+      if (f && f.path) paths.push(f.path);
+    }
+    if (paths.length <= 12) return paths;
+    const sampled = [];
+    for (let i = 0; i < 12; i++) {
+      const idx = Math.round((i * (paths.length - 1)) / 11);
+      sampled.push(paths[idx]);
+    }
+    return sampled;
   }
 
   function buildCard(it, idx) {
@@ -1008,7 +1036,7 @@ audio.th-audio { width: 100%; }
       img.loading = "lazy";
       img.decoding = "async";
       img.alt = it.name || "";
-      bindThumbFallback(img, it.path, fallback);
+      bindThumbFallback(img, it.cover || it.path, fallback);
       img.src = thumbUrl(it.cover || it.path);
       box.appendChild(fallback);
       box.appendChild(img);
@@ -1017,6 +1045,74 @@ audio.th-audio { width: 100%; }
       if (it.kind === "live") badges.appendChild(el("span", "badge-pill live", (Array.isArray(it.items) && it.items.length > 1) ? `实况 ${it.items.length}` : "实况"));
       if (it.thumbOnly) badges.appendChild(el("span", "badge-pill warn", "仅缩略"));
       box.appendChild(badges);
+
+      // 图文多帧悬停划片快速切图（Scrub Preview）
+      const imgFrames = extractCardFrames(it);
+      if (imgFrames.length > 1) {
+        const scrubBar = el("div", "scrub-bar active");
+        const segs = [];
+        for (let si = 0; si < imgFrames.length; si++) {
+          const seg = el("span", "scrub-seg" + (si === 0 ? " on" : ""));
+          scrubBar.appendChild(seg);
+          segs.push(seg);
+        }
+        box.appendChild(scrubBar);
+        let lastSeg = 0;
+        let warmed = false;
+        box.addEventListener("mouseenter", () => {
+          if (warmed) return;
+          warmed = true;
+          for (let wi = 1; wi < imgFrames.length; wi++) {
+            const pre = new Image();
+            pre.src = thumbUrl(imgFrames[wi]);
+          }
+        });
+        box.addEventListener("mousemove", (ev) => {
+          const rect = box.getBoundingClientRect();
+          if (!rect.width) return;
+          const ratio = Math.max(0, Math.min(0.999, (ev.clientX - rect.left) / rect.width));
+          const k = Math.floor(ratio * imgFrames.length);
+          if (k === lastSeg) return;
+          lastSeg = k;
+          const p = imgFrames[k];
+          img.dataset.origPath = p;
+          img.dataset.swapped = "0";
+          img.style.display = "";
+          fallback.classList.add("hidden");
+          img.src = thumbUrl(p);
+          for (let j = 0; j < segs.length; j++) segs[j].classList.toggle("on", j === k);
+        });
+        box.addEventListener("mouseleave", () => {
+          if (lastSeg === 0) return;
+          lastSeg = 0;
+          const p0 = imgFrames[0];
+          img.dataset.origPath = p0;
+          img.dataset.swapped = "0";
+          img.style.display = "";
+          fallback.classList.add("hidden");
+          img.src = thumbUrl(p0);
+          for (let j = 0; j < segs.length; j++) segs[j].classList.toggle("on", j === 0);
+        });
+      } else if (it.kind === "live" && it.videoPath) {
+        let liveTimer = null;
+        card.addEventListener("mouseenter", () => {
+          if (liveTimer) clearTimeout(liveTimer);
+          liveTimer = setTimeout(() => {
+            if (state.theater.open || box.querySelector(".media-overlay")) return;
+            const v = el("video", "media-overlay");
+            v.muted = true; v.loop = true; v.playsInline = true; v.preload = "metadata"; v.autoplay = true;
+            v.src = fileUrl(it.videoPath);
+            box.appendChild(v);
+            const p = v.play();
+            if (p && p.catch) p.catch(() => {});
+          }, 280);
+        });
+        card.addEventListener("mouseleave", () => {
+          if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
+          const v = box.querySelector(".media-overlay");
+          if (v) { try { v.pause(); } catch (_) {} v.remove(); }
+        });
+      }
       card.appendChild(box);
     } else if (it.kind === "video") {
       const box = el("div", "media-box");
@@ -1034,16 +1130,21 @@ audio.th-audio { width: 100%; }
       box.appendChild(badges);
 
       if (it.browserPlayable) {
+        let hoverTimer = null;
         card.addEventListener("mouseenter", () => {
-          if (box.querySelector(".media-overlay")) return;
-          const v = el("video", "media-overlay");
-          v.muted = true; v.loop = true; v.playsInline = true; v.preload = "metadata"; v.autoplay = true;
-          v.src = fileUrl(it.path);
-          box.appendChild(v);
-          const p = v.play();
-          if (p && p.catch) p.catch(() => {});
+          if (hoverTimer) clearTimeout(hoverTimer);
+          hoverTimer = setTimeout(() => {
+            if (state.theater.open || box.querySelector(".media-overlay")) return;
+            const v = el("video", "media-overlay");
+            v.muted = true; v.loop = true; v.playsInline = true; v.preload = "metadata"; v.autoplay = true;
+            v.src = fileUrl(it.path);
+            box.appendChild(v);
+            const p = v.play();
+            if (p && p.catch) p.catch(() => {});
+          }, 240);
         });
         card.addEventListener("mouseleave", () => {
+          if (hoverTimer) { clearTimeout(hoverTimer); hoverTimer = null; }
           const v = box.querySelector(".media-overlay");
           if (v) { try { v.pause(); } catch (_) {} v.remove(); }
         });
