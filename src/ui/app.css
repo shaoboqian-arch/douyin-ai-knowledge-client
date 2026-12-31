@@ -1072,7 +1072,7 @@ button, input, select { font: inherit; color: inherit; }
   display: grid;
   align-items: center;
   justify-items: end;
-  flex: 0 0 112px;
+  flex: 0 0 124px;
 }
 .hp-row-stat,
 .hp-row-actions {
@@ -1140,6 +1140,13 @@ button, input, select { font: inherit; color: inherit; }
 .hp-icon-btn:disabled {
   opacity: 0.32;
   cursor: not-allowed;
+}
+.hp-icon-btn.danger {
+  color: var(--quota-crit);
+}
+.hp-icon-btn.danger:hover:not(:disabled) {
+  background: rgba(255, 69, 58, 0.18);
+  color: #ff6961;
 }
 .hp-modal-box { max-width: 520px; }
 .hp-form { display: flex; flex-direction: column; gap: 10px; }

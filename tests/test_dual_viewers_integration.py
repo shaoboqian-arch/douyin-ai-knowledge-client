@@ -861,6 +861,118 @@ class BuildAndStaticSafetyTests(unittest.TestCase):
         flat = " ".join(args).replace("\\", "/")
         self.assertIn("src/ui/gallery/index.html", flat)
 
+    def test_homepage_trash_button_and_confirm_modal_static(self):
+        app_js = (SRC / "ui" / "app.js").read_text(encoding="utf-8")
+        app_css = (SRC / "ui" / "app.css").read_text(encoding="utf-8")
+        self.assertIn(".hp-icon-btn.danger", app_css)
+        self.assertIn("trash_folder: true", app_js)
+        self.assertIn('makeHpIcon("trash")', app_js)
+        self.assertIn("人物栏", app_js)
+        self.assertIn("回收站", app_js)
+        self.assertIn("画廊", app_js)
+        self.assertIn("确认清空并移入回收站", app_js)
+
+    def test_homepage_delete_target_trash_folder_and_safety_guards(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            dir_a = base / "creator_a"
+            dir_b = base / "creator_b"
+            shared_parent = base / "shared"
+            dir_a.mkdir()
+            dir_b.mkdir()
+            shared_parent.mkdir()
+            (dir_a / "sample.mp4").write_bytes(b"123")
+
+            state = {
+                "targets": {
+                    "t-a": {"ok": True, "new_count": 1},
+                    "t-b": {"ok": True, "new_count": 0},
+                }
+            }
+            cfg = {
+                "project_dir": str(base / "proj"),
+                "kb_dir": str(base / "kb"),
+                "dest": str(base / "out"),
+                "homepage_monitor": {
+                    "enabled": True,
+                    "targets": [
+                        {"id": "t-a", "name": "甲", "url": "https://example.com/a", "dest": str(dir_a), "in_place": True},
+                        {"id": "t-b", "name": "乙", "url": "https://example.com/b", "dest": str(dir_b), "in_place": True},
+                        {"id": "t-s", "name": "共享父", "url": "https://example.com/s", "dest": str(shared_parent), "in_place": False},
+                    ],
+                },
+            }
+            saved_cfgs = []
+
+            def fake_save_cfg(new_cfg):
+                saved_cfgs.append(json.loads(json.dumps(new_cfg)))
+                cfg.clear()
+                cfg.update(new_cfg)
+
+            def fake_snap(_cfg=None):
+                return {
+                    "targets": [
+                        {"id": t["id"], "target_dir": t["dest"], "subdir": "", "dest_exists": True}
+                        for t in cfg["homepage_monitor"]["targets"]
+                    ]
+                }
+
+            ctrl = object.__new__(web_ui.DouyinWebController)
+            ctrl.lock = threading.Lock()
+            ctrl.hp_busy = False
+            ctrl.homepage_refresh = lambda: {}
+            ctrl._hp_gallery_sids = set()
+            mgr = media_gallery.GalleryManager(cache_dir=str(base / "thumbs"))
+            ctrl._gallery_mgr = mgr
+            sid = mgr.register_roots([str(dir_a), str(dir_b)], title="主页日更画廊", profile="douyin")
+            ctrl._hp_gallery_sids.add(sid)
+
+            trashed = []
+
+            def ok_trash(paths):
+                trashed.extend(paths)
+                return True, ""
+
+            with mock.patch.object(web_ui.config, "load", side_effect=lambda: json.loads(json.dumps(cfg))), \
+                    mock.patch.object(web_ui.config, "save", side_effect=fake_save_cfg), \
+                    mock.patch.object(web_ui.homepage_monitor, "refresh_counts", side_effect=fake_snap), \
+                    mock.patch.object(web_ui.homepage_monitor, "load_state", return_value=state), \
+                    mock.patch.object(web_ui.homepage_monitor, "save_state", side_effect=lambda s: None):
+                # 1) 共享父目录无专属子目录：拒绝删除且不删配置
+                r_shared = ctrl.homepage_delete_target("t-s", trash_folder=True, trasher=ok_trash)
+                self.assertFalse(r_shared["ok"])
+                self.assertIn("共享父目录", r_shared["error"])
+                self.assertEqual(trashed, [])
+
+                # 2) 巡检忙碌时拒绝
+                ctrl.hp_busy = True
+                r_busy = ctrl.homepage_delete_target("t-a", trash_folder=True, trasher=ok_trash)
+                self.assertFalse(r_busy["ok"])
+                self.assertEqual(trashed, [])
+                ctrl.hp_busy = False
+
+                # 3) trasher 失败时不删配置
+                r_fail = ctrl.homepage_delete_target("t-a", trash_folder=True, trasher=lambda ps: (False, "被占用"))
+                self.assertFalse(r_fail["ok"])
+                self.assertIn("被占用", r_fail["error"])
+                self.assertEqual(len(cfg["homepage_monitor"]["targets"]), 3)
+
+                # 4) trash_folder=False 仅删配置不调 trasher
+                r_cfg_only = ctrl.homepage_delete_target("t-s", trash_folder=False, trasher=ok_trash)
+                self.assertTrue(r_cfg_only["ok"])
+                self.assertEqual(trashed, [])
+                self.assertEqual(len(cfg["homepage_monitor"]["targets"]), 2)
+
+                # 5) trash_folder=True 正常删除人物栏 + 移入回收站 + 清理 state + 注销画廊会话
+                r_ok = ctrl.homepage_delete_target("t-a", trash_folder=True, trasher=ok_trash)
+                self.assertTrue(r_ok["ok"])
+                self.assertEqual(trashed, [str(dir_a.resolve())])
+                self.assertEqual(r_ok["trashed_folder"], str(dir_a.resolve()))
+                self.assertNotIn("t-a", state["targets"])
+                self.assertEqual([t["id"] for t in cfg["homepage_monitor"]["targets"]], ["t-b"])
+                self.assertFalse(mgr.has_session(sid))
+                self.assertEqual(ctrl._hp_gallery_sids, set())
+
     def test_config_uke_dir_backward_compatible(self):
         import config as cfg_mod
         with tempfile.TemporaryDirectory() as td:

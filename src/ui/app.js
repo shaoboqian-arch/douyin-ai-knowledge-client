@@ -57,12 +57,15 @@
     el.hidden = true;
   }
 
-  function showModal(title, body, onConfirm) {
+  function showModal(title, body, onConfirm, opts) {
+    const danger = Boolean(opts && opts.danger);
     $("modal-title").textContent = title || "详情";
     $("modal-body").textContent = body || "";
     state.modalConfirmCb = onConfirm || null;
     $("modal-cancel").hidden = !onConfirm;
-    $("modal-ok").textContent = onConfirm ? "确定" : "知道了";
+    $("modal-ok").textContent = (opts && opts.okText) || (onConfirm ? "确定" : "知道了");
+    $("modal-ok").classList.toggle("danger-pill", danger);
+    $("modal-ok").classList.toggle("primary-inline", !danger);
     $("modal-mask").hidden = false;
   }
 
@@ -633,6 +636,11 @@
         add("path", { d: "M13 3v3h-3" });
       } else if (kind === "open") {
         add("path", { d: "M2.5 5a1.5 1.5 0 0 1 1.5-1.5h2.2l1.3 1.5H12a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 12 13H4a1.5 1.5 0 0 1-1.5-1.5V5z" });
+      } else if (kind === "trash") {
+        add("path", { d: "M2.5 4h11" });
+        add("path", { d: "M5.5 4V2.8a.8.8 0 0 1 .8-.8h3.4a.8.8 0 0 1 .8.8V4" });
+        add("path", { d: "M4 4l.7 9a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9L12 4" });
+        add("path", { d: "M6.8 6.8v4.4M9.2 6.8v4.4" });
       } else {
         add("path", { d: "M11.2 2.8a1.5 1.5 0 0 1 2.12 2.12L6.2 12.04l-2.8.68.68-2.8 7.12-7.12z" });
       }
@@ -763,9 +771,35 @@
       btnEdit.setAttribute("aria-label", "编辑追踪目标");
       btnEdit.appendChild(makeHpIcon("edit"));
       btnEdit.addEventListener("click", () => openTargetModal(t));
+      const btnDel = document.createElement("button");
+      btnDel.type = "button";
+      btnDel.className = "hp-icon-btn danger";
+      btnDel.title = "删除人物并清空资料文件夹（移入回收站）";
+      btnDel.setAttribute("aria-label", "删除人物并清空资料文件夹");
+      btnDel.disabled = Boolean(hp.busy);
+      btnDel.appendChild(makeHpIcon("trash"));
+      btnDel.addEventListener("click", () => {
+        const displayName = t.name || t.id;
+        const folderPath = t.target_dir || t.dest || "未设置目录";
+        showModal(
+          `确认清空「${displayName}」？`,
+          `确认后将执行以下操作：\n1. 删除这个人物栏及其同步追踪状态；\n2. 将对应的资料文件夹移入系统回收站：\n   ${folderPath}\n3. 内置画廊中该人物的内容也会一并消失，相当于清空。\n\n如需恢复，可前往系统回收站还原文件夹。`,
+          async () => {
+            const res = await api("/api/homepage/target/delete", { id: t.id, trash_folder: true });
+            if (!res || !res.ok) {
+              showModal("清空失败", (res && res.error) || "删除失败，请稍后重试");
+              return;
+            }
+            state.lastHpSig = "";
+            pollOnce();
+          },
+          { okText: "确认清空并移入回收站", danger: true }
+        );
+      });
       actions.appendChild(btnRun);
       actions.appendChild(btnOpen);
       actions.appendChild(btnEdit);
+      actions.appendChild(btnDel);
 
       right.appendChild(stat);
       right.appendChild(actions);

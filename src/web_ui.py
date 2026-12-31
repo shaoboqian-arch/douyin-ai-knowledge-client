@@ -232,8 +232,100 @@ def _impl_homepage_open_folder(ctrl, dest, name="", mode="gallery"):
     title = str(name or "").strip() or os.path.basename(os.path.normpath(p)) or p
     ok, url, sid = _try_open_gallery(ctrl, [p], title=title, profile="douyin")
     if ok:
+        _track_hp_gallery_sid(ctrl, sid)
         return {"ok": True, "via": "gallery", "url": url, "sid": sid}
     return _open_via_explorer(p)
+
+
+def _track_hp_gallery_sid(ctrl, sid):
+    if not sid:
+        return
+    try:
+        sids = getattr(ctrl, "_hp_gallery_sids", None)
+        if not isinstance(sids, set):
+            sids = set()
+            ctrl._hp_gallery_sids = sids
+        sids.add(str(sid))
+    except Exception:
+        pass
+
+
+def _is_same_or_descendant(path_a: str, ancestor: str) -> bool:
+    """判断 norm path_a 是否与 ancestor 相同或位于其下。"""
+    try:
+        na = os.path.normcase(os.path.realpath(path_a))
+        nb = os.path.normcase(os.path.realpath(ancestor))
+        return os.path.commonpath([na, nb]) == nb
+    except (ValueError, OSError):
+        return False
+
+
+def _resolve_safe_trash_folder(cfg, hp, target_id, target_obj):
+    """安全判定待移入回收站的人物资料文件夹。
+
+    返回 (real_cand, err)：
+    - real_cand == "" 且 err == ""：磁盘目录不存在，无需回收站操作；
+    - err 非空：触发安全围栏，拒绝删除；
+    - real_cand 非空且 err == ""：可安全移入回收站。
+    """
+    snap_targets = []
+    try:
+        snap = homepage_monitor.refresh_counts(cfg) or {}
+        snap_targets = snap.get("targets") or []
+    except Exception:
+        snap_targets = []
+    snap_map = {
+        str(t.get("id")): t for t in snap_targets if isinstance(t, dict) and t.get("id")
+    }
+    st = snap_map.get(str(target_id or "")) or {}
+    dest = str(target_obj.get("dest") or "").strip()
+    in_place = bool(target_obj.get("in_place"))
+
+    if in_place:
+        cand = str(st.get("target_dir") or dest or "").strip()
+    else:
+        subdir = str(st.get("subdir") or "").strip()
+        tdir = str(st.get("target_dir") or "").strip()
+        if subdir and tdir and os.path.isdir(tdir):
+            cand = tdir
+        else:
+            if not dest or not os.path.isdir(dest):
+                return "", ""
+            return None, "该条目未启用原路径且未定位到专属子目录，已阻止删除共享父目录"
+
+    if not cand or not os.path.isdir(cand):
+        return "", ""
+
+    real_cand = os.path.realpath(cand)
+    # 1) 禁止盘符根目录
+    if os.path.dirname(real_cand) == real_cand:
+        return None, "已阻止删除磁盘根目录"
+    # 2) 禁止用户主目录
+    try:
+        home_real = os.path.realpath(os.path.expanduser("~"))
+        if os.path.normcase(real_cand) == os.path.normcase(home_real):
+            return None, "已阻止删除用户主目录"
+    except OSError:
+        pass
+    # 3) 禁止与主配置关键目录相同或互为祖先
+    for key, label in (("project_dir", "项目目录"), ("kb_dir", "知识库目录"), ("dest", "默认输出目录")):
+        protected = str(cfg.get(key) or "").strip()
+        if not protected:
+            continue
+        if _is_same_or_descendant(real_cand, protected) or _is_same_or_descendant(protected, real_cand):
+            return None, f"该目录与{label}重合或存在包含关系，已阻止移入回收站"
+    # 4) 禁止与其他追踪目标目录相同或包含其他追踪目标目录
+    for other in hp.get("targets") or []:
+        oid = str(other.get("id") or "")
+        if oid == str(target_id or ""):
+            continue
+        ost = snap_map.get(oid) or {}
+        for odir in (str(other.get("dest") or "").strip(), str(ost.get("target_dir") or "").strip()):
+            if not odir:
+                continue
+            if _is_same_or_descendant(odir, real_cand):
+                return None, "该目录与其他追踪目标共用或包含其他目标目录，已阻止移入回收站"
+    return real_cand, ""
 
 
 def _homepage_target_entries(cfg, hp):
@@ -309,6 +401,7 @@ def _impl_homepage_open_gallery(ctrl, initial_target_id="", initial_group=""):
         initial_group=initial_group, group_meta=group_meta,
     )
     if ok:
+        _track_hp_gallery_sid(ctrl, sid)
         return {
             "ok": True, "via": "gallery", "url": url, "sid": sid,
             "count": len(dirs), "roots": list(dirs), "initial_group": initial_group,
@@ -353,6 +446,7 @@ class DouyinWebController:
         self.phase_modes = {k: "pending" for k, _ in PHASES}
         self.progress = {"value": 0, "max": 1, "indeterminate": False}
         self.stats = _blank_stats()
+        self._hp_gallery_sids = set()
         self.category_tree = None
         self.gaps = []
         self._prev_snapshot = None
@@ -707,16 +801,72 @@ class DouyinWebController:
         config.save(cfg)
         return {"ok": True, "homepage": self.homepage_refresh()}
 
-    def homepage_delete_target(self, target_id):
+    def homepage_delete_target(self, target_id, trash_folder=False, trasher=None):
+        tid = str(target_id or "")
         cfg = config.load()
         hp = config.normalize_homepage_monitor(cfg.get("homepage_monitor"))
-        before = len(hp.get("targets") or [])
-        hp["targets"] = [t for t in (hp.get("targets") or []) if t["id"] != target_id]
-        if len(hp["targets"]) == before:
+        targets = list(hp.get("targets") or [])
+        target_obj = next((t for t in targets if t["id"] == tid), None)
+        if target_obj is None:
             return {"ok": False, "error": "找不到目标"}
+
+        trashed_folder = ""
+        if trash_folder:
+            if getattr(self, "hp_busy", False):
+                return {"ok": False, "error": "主页日更巡检进行中，请先停止后再删除"}
+            real_cand, err = _resolve_safe_trash_folder(cfg, hp, tid, target_obj)
+            if err:
+                return {"ok": False, "error": err}
+            if real_cand:
+                do_trash = trasher or media_gallery._default_trash
+                try:
+                    out = do_trash([real_cand])
+                except Exception as exc:
+                    return {"ok": False, "error": f"移入回收站失败：{exc}"}
+                if isinstance(out, tuple):
+                    ok_trash, msg_trash = bool(out[0]), str(out[1] if len(out) > 1 else "")
+                elif isinstance(out, dict):
+                    ok_trash, msg_trash = bool(out.get("ok")), str(out.get("error") or "")
+                else:
+                    ok_trash, msg_trash = bool(out), ""
+                if not ok_trash:
+                    return {"ok": False, "error": f"移入回收站失败：{msg_trash or '未知错误'}"}
+                trashed_folder = real_cand
+
+        hp["targets"] = [t for t in targets if t["id"] != tid]
         cfg["homepage_monitor"] = hp
         config.save(cfg)
-        return {"ok": True, "homepage": self.homepage_refresh()}
+
+        # 同步清理 homepage_state.json 中该目标的运行状态
+        try:
+            saved = homepage_monitor.load_state()
+            by_id = saved.get("targets") if isinstance(saved.get("targets"), dict) else None
+            if by_id is not None and tid in by_id:
+                by_id.pop(tid, None)
+                homepage_monitor.save_state(saved)
+        except Exception:
+            pass
+
+        # 注销活跃的主页画廊会话，避免旧会话残留已清空人物缓存
+        if trash_folder:
+            sids = list(getattr(self, "_hp_gallery_sids", None) or ())
+            if sids:
+                mgr = getattr(self, "_gallery_mgr", None)
+                if mgr is not None:
+                    for sid in sids:
+                        try:
+                            mgr.unregister(sid)
+                        except Exception:
+                            pass
+                try:
+                    self._hp_gallery_sids.clear()
+                except Exception:
+                    pass
+
+        res = {"ok": True, "homepage": self.homepage_refresh()}
+        if trash_folder:
+            res["trashed_folder"] = trashed_folder
+        return res
 
     def homepage_relogin(self):
         with self.lock:
@@ -1597,7 +1747,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._send_json(200, self.controller.homepage_toggle_target(
                 str(data.get("id") or ""), bool(data.get("enabled"))))
         elif path == "/api/homepage/target/delete":
-            self._send_json(200, self.controller.homepage_delete_target(str(data.get("id") or "")))
+            self._send_json(200, self.controller.homepage_delete_target(
+                str(data.get("id") or ""),
+                trash_folder=bool(data.get("trash_folder")),
+            ))
         elif path == "/api/homepage/open-folder":
             dest = str(data.get("dest") or "").strip()
             name = str(data.get("name") or "")
