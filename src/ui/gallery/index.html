@@ -143,7 +143,7 @@ svg { display: block; flex: none; }
   z-index: 40;
 }
 .sidebar.collapsed { width: 0; min-width: 0; border-right: 0; overflow: hidden; }
-.sb-head { padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--divider); }
+.sb-head { padding: 14px 12px 10px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid var(--divider); }
 .sb-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sb-mark {
   width: 28px; height: 28px; border-radius: var(--radius-sm);
@@ -153,7 +153,12 @@ svg { display: block; flex: none; }
 }
 .sb-brand-text { flex: 1 1 auto; min-width: 0; }
 .sb-brand-text h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sb-sub { margin-top: 1px; font-size: 11px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
+.sb-new-pill {
+  flex: none; padding: 2px 8px; border-radius: var(--radius-pill);
+  background: var(--pill-bg); color: var(--text-secondary);
+  font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+html[data-theme="light"] .sb-new-pill { background: rgba(0,0,0,0.06); color: var(--text-secondary); }
 .icon-btn {
   width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-sm);
   background: transparent; color: var(--text-secondary);
@@ -164,15 +169,26 @@ svg { display: block; flex: none; }
 .icon-btn:active { transform: scale(0.95); }
 
 .sb-search-wrap { position: relative; }
-.sb-search-wrap svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-tertiary); pointer-events: none; }
+.sb-search-wrap svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-tertiary); pointer-events: none; }
 .sb-search {
-  width: 100%; height: 32px; border: 0; border-radius: var(--control-radius);
-  background: var(--pill-bg); padding: 0 10px 0 30px; font-size: 12px; outline: none;
+  width: 100%; height: 34px; border: 0; border-radius: var(--radius-pill);
+  background: var(--pill-bg); padding: 0 12px 0 32px; font-size: 12.5px; outline: none;
+  transition: background 150ms var(--motion);
 }
 .sb-search::placeholder { color: var(--text-quaternary); }
 .sb-search:focus { background: var(--pill-hover-bg); }
 
-.sb-sort-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sb-sort-row { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.sb-sort-pill {
+  height: 26px; padding: 0 10px; border: 0; border-radius: var(--radius-pill);
+  background: var(--pill-bg); color: var(--text-secondary);
+  font-size: 11.5px; font-weight: 500; white-space: nowrap;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: background 150ms var(--motion), color 150ms var(--motion);
+}
+.sb-sort-pill:hover { background: var(--pill-hover-bg); color: var(--text-primary); }
+.sb-sort-pill.active { background: var(--pill-active-bg); color: var(--pill-active-text); }
+
 .sb-label { font-size: 11px; color: var(--text-tertiary); }
 .seg { display: inline-flex; align-items: center; background: var(--pill-bg); border-radius: var(--radius-pill); padding: 2px; height: 28px; flex: none; }
 .seg button {
@@ -184,23 +200,61 @@ svg { display: block; flex: none; }
 .seg button:hover { color: var(--text-primary); }
 .seg button.active { background: var(--pill-active-bg); color: var(--pill-active-text); font-weight: 500; }
 
-.sb-list { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding: 8px 8px 16px; }
-.group-row {
-  position: relative; display: flex; align-items: center; gap: 8px; width: 100%;
-  min-height: 36px; padding: 0 10px; margin-bottom: 2px;
-  border: 0; border-radius: var(--control-radius); background: transparent;
-  color: var(--text-secondary); text-align: left; font-size: 13px;
-  transition: background 150ms var(--motion), color 150ms var(--motion);
+.sb-list { flex: 1 1 auto; overflow-y: auto; overflow-x: hidden; padding: 8px 8px 12px; }
+.cr-row {
+  position: relative; display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; margin-bottom: 3px;
+  border: 0; border-radius: var(--radius-card); background: transparent;
+  color: var(--text-primary); text-align: left; cursor: pointer;
+  transition: background 160ms var(--motion), box-shadow 160ms var(--motion), transform 120ms var(--motion);
 }
-.group-row:hover { background: var(--pill-bg); color: var(--text-primary); }
-.group-row.active { background: var(--pill-active-bg); color: var(--pill-active-text); font-weight: 500; }
-.group-row.active .group-cnt { background: rgba(255,255,255,0.16); color: inherit; }
-.group-ico { opacity: 0.75; }
-.group-name { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.group-cnt {
-  flex: none; min-width: 24px; padding: 1px 7px; border-radius: var(--radius-pill);
-  background: var(--pill-bg); color: var(--text-tertiary);
-  font-size: 11px; text-align: center; font-variant-numeric: tabular-nums;
+.cr-row:hover { background: var(--pill-bg); }
+.cr-row:active { transform: scale(0.99); }
+.cr-row.active {
+  background: rgba(255, 255, 255, 0.11);
+  color: var(--text-primary);
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top), inset 0 -0.5px 0 var(--glass-rim-bottom);
+}
+html[data-theme="light"] .cr-row.active {
+  background: var(--card-hover-bg);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-soft), inset 0 0.5px 0 var(--glass-rim-top);
+}
+.cr-avatar {
+  width: 36px; height: 36px; border-radius: 999px; flex: none;
+  overflow: hidden; position: relative; display: grid; place-items: center;
+  background: var(--pill-bg); color: var(--text-secondary);
+  font-size: 13px; font-weight: 600;
+  box-shadow: inset 0 0.5px 0 var(--glass-rim-top);
+}
+.cr-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.cr-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cr-name {
+  font-size: 13.5px; font-weight: 500; color: var(--text-primary);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3;
+}
+.cr-row.active .cr-name { font-weight: 600; }
+.cr-meta {
+  font-size: 11.5px; color: var(--text-tertiary); line-height: 1.3;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.cr-side { flex: none; margin-left: 4px; display: flex; align-items: center; justify-content: flex-end; }
+.cr-new {
+  padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; line-height: 1.3;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+  background: var(--quota-ok-bg); color: var(--quota-ok);
+}
+html[data-theme="light"] .cr-new { background: rgba(40, 180, 80, 0.14); color: #167E35; }
+.cr-date {
+  font-size: 11px; color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.sb-foot {
+  flex: none; padding: 8px 14px; border-top: 1px solid var(--divider);
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; color: var(--text-tertiary); font-variant-numeric: tabular-nums;
 }
 
 /* 主区 */
@@ -458,26 +512,27 @@ audio.th-audio { width: 100%; }
         </div>
         <div class="sb-brand-text">
           <h1 id="libTitle">内置画廊</h1>
-          <div class="sb-sub" id="libSub">正在载入…</div>
         </div>
+        <span class="sb-new-pill hidden" id="sbNewPill"></span>
         <button class="icon-btn" id="collapseSbBtn" type="button" title="折叠分组栏" aria-label="折叠分组栏">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg>
         </button>
       </div>
       <div class="sb-search-wrap">
         <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-        <input id="groupSearch" class="sb-search" type="text" placeholder="搜索分组" aria-label="搜索分组">
+        <input id="groupSearch" class="sb-search" type="text" placeholder="筛选分组…" aria-label="筛选分组">
       </div>
-      <div class="sb-sort-row">
-        <span class="sb-label">分组</span>
-        <div class="seg" id="groupSortSeg" role="group" aria-label="分组排序">
-          <button type="button" data-gsort="mtime" class="active" title="按最近更新排序">最近</button>
-          <button type="button" data-gsort="count" title="按文件数量排序">数量</button>
-          <button type="button" data-gsort="name" title="按名称排序">名称</button>
-        </div>
+      <div class="sb-sort-row" id="groupSortSeg" role="group" aria-label="分组排序">
+        <button type="button" class="sb-sort-pill active" data-gsort="mtime" title="按最近更新排序">最近更新</button>
+        <button type="button" class="sb-sort-pill" data-gsort="count" title="按作品数量排序">作品最多</button>
+        <button type="button" class="sb-sort-pill" data-gsort="name" title="按名称排序">名称</button>
       </div>
     </div>
     <div class="sb-list" id="groupList" role="list"></div>
+    <div class="sb-foot" id="sbFoot">
+      <span id="sbFootLeft">0 分组</span>
+      <span id="sbFootRight"></span>
+    </div>
   </aside>
 
   <section class="main">
@@ -786,7 +841,25 @@ audio.th-audio { width: 100%; }
       }
       $("libTitle").textContent = data.title || "内置画廊";
       document.title = `${data.title || "内置画廊"}`;
-      $("libSub").textContent = `${(data.groups || []).length} 个分组 · ${formatSize(data.stats ? data.stats.size : 0)}`;
+      const totalNew = Number(data.totalNew || 0);
+      const newPill = $("sbNewPill");
+      if (newPill) {
+        if (totalNew > 0) {
+          newPill.textContent = `新增 +${totalNew}`;
+          newPill.classList.remove("hidden");
+        } else {
+          newPill.classList.add("hidden");
+        }
+      }
+      const gSearch = $("groupSearch");
+      if (gSearch) {
+        gSearch.placeholder = data.profile === "douyin" ? "筛选人物…" : "筛选分组…";
+      }
+      const allStats = data.allStats || data.stats || {};
+      const footL = $("sbFootLeft");
+      const footR = $("sbFootRight");
+      if (footL) footL.textContent = `${(data.groups || []).length} 分组`;
+      if (footR) footR.textContent = formatSize(allStats.size || 0);
       $("reportBtn").hidden = !state.report;
       renderGroups();
       renderBreadcrumbs();
@@ -808,40 +881,143 @@ audio.th-audio { width: 100%; }
     $("resetFilterBtn").classList.toggle("hidden", !canReset);
   }
 
+  function formatCompactDate(latestDate, mtime) {
+    let s = String(latestDate || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(2, 10);
+    const ts = Number(mtime || 0);
+    if (ts > 0) {
+      const d = new Date(ts * 1000);
+      if (!Number.isNaN(d.getTime())) {
+        const yy = String(d.getFullYear()).slice(-2);
+        const mm = String(d.getMonth() + 1).padStart(2, "0");
+        const dd = String(d.getDate()).padStart(2, "0");
+        return `${yy}-${mm}-${dd}`;
+      }
+    }
+    return "";
+  }
+
+  function formatGroupMeta(kc, workCount, profile) {
+    const c = kc || {};
+    const parts = [];
+    const album = Number(c.album || 0);
+    const image = Number(c.image || 0);
+    const live = Number(c.live || 0);
+    const video = Number(c.video || 0);
+    const audio = Number(c.audio || 0);
+    const doc = Number(c.doc || 0);
+    const chat = Number(c.chat || 0);
+    if (profile === "douyin") {
+      if (album > 0) parts.push(`${album} 套`);
+      if (image > 0) parts.push(`${image} 图`);
+      if (live > 0) parts.push(`${live} 实况`);
+      if (video > 0) parts.push(`${video} 影像`);
+      if (audio > 0) parts.push(`${audio} 音频`);
+      if (doc > 0) parts.push(`${doc} 文档`);
+      if (chat > 0) parts.push(`${chat} 聊天`);
+    } else {
+      const photo = album + image;
+      if (photo > 0) parts.push(`${photo} 图文`);
+      if (live > 0) parts.push(`${live} 实况`);
+      if (video > 0) parts.push(`${video} 视频`);
+      if (audio > 0) parts.push(`${audio} 音频`);
+      if (doc > 0) parts.push(`${doc} 文档`);
+      if (chat > 0) parts.push(`${chat} 聊天`);
+    }
+    return parts.length ? parts.join(" · ") : `${Number(workCount || 0)} 项`;
+  }
+
   function renderGroups() {
     const wrap = $("groupList");
     wrap.innerHTML = "";
     const kw = state.groupKeyword.trim().toLowerCase();
+    const profile = (state.data && state.data.profile) || "auto";
     let groups = (state.data && state.data.groups) || [];
-    if (kw) groups = groups.filter((g) => String(g.name).toLowerCase().includes(kw));
+    if (kw) {
+      groups = groups.filter((g) => {
+        const nm = String(g.name || "").toLowerCase();
+        const al = String(g.alias || "").toLowerCase();
+        return nm.includes(kw) || al.includes(kw);
+      });
+    }
+
+    const allStats = (state.data && state.data.allStats) || {};
+    const allCounts = (state.data && state.data.allCounts) || (state.data && state.data.counts) || {};
+    const allTotal = Number(allStats.count != null ? allStats.count : (allCounts.all != null ? allCounts.all : state.totalAllCount || 0));
 
     const allRow = document.createElement("button");
     allRow.type = "button";
-    allRow.className = "group-row" + (!state.group && !state.subpath ? " active" : "");
-    allRow.innerHTML = ICONS.layers;
-    const allName = el("span", "group-name", "全部");
-    const allCnt = el("span", "group-cnt", String(state.totalAllCount || (state.data && state.data.counts ? state.data.counts.all : 0)));
-    allRow.appendChild(allName);
-    allRow.appendChild(allCnt);
+    allRow.className = "cr-row group-row" + (!state.group && !state.subpath ? " active" : "");
+    const allAv = el("span", "cr-avatar");
+    allAv.innerHTML = ICONS.layers;
+    const allBody = el("span", "cr-body");
+    allBody.appendChild(el("span", "cr-name", "全部"));
+    allBody.appendChild(el("span", "cr-meta", formatGroupMeta(allCounts, allTotal, profile)));
+    const allSide = el("span", "cr-side");
+    allSide.appendChild(el("span", "cr-date", String(allTotal)));
+    allRow.appendChild(allAv);
+    allRow.appendChild(allBody);
+    allRow.appendChild(allSide);
     allRow.addEventListener("click", () => selectGroup("", ""));
     wrap.appendChild(allRow);
 
     const sortMode = state.groupSort;
     groups = groups.slice().sort((a, b) => {
       if (sortMode === "name") return String(a.name).localeCompare(String(b.name), "zh-CN", { numeric: true });
-      if (sortMode === "count") return (b.count || 0) - (a.count || 0) || String(a.name).localeCompare(String(b.name), "zh-CN");
-      return (b.mtime || 0) - (a.mtime || 0) || (b.count || 0) - (a.count || 0);
+      if (sortMode === "count") {
+        const ca = Number(a.workCount != null ? a.workCount : (a.count || 0));
+        const cb = Number(b.workCount != null ? b.workCount : (b.count || 0));
+        return cb - ca || String(a.name).localeCompare(String(b.name), "zh-CN", { numeric: true });
+      }
+      const na = Number(a.latestNew || 0);
+      const nb = Number(b.latestNew || 0);
+      const ha = na > 0 ? 1 : 0;
+      const hb = nb > 0 ? 1 : 0;
+      if (hb !== ha) return hb - ha;
+      if (nb !== na) return nb - na;
+      const mt = (Number(b.mtime || 0)) - (Number(a.mtime || 0));
+      if (mt !== 0) return mt;
+      const ca = Number(a.workCount != null ? a.workCount : (a.count || 0));
+      const cb = Number(b.workCount != null ? b.workCount : (b.count || 0));
+      return cb - ca || String(a.name).localeCompare(String(b.name), "zh-CN", { numeric: true });
     });
+
     for (const g of groups) {
       const row = document.createElement("button");
       row.type = "button";
-      row.className = "group-row" + (state.group === g.id && !state.subpath ? " active" : "");
-      row.title = g.name;
-      const ico = el("span", "group-ico");
-      ico.innerHTML = ICONS.folder;
-      row.appendChild(ico);
-      row.appendChild(el("span", "group-name", g.name));
-      row.appendChild(el("span", "group-cnt", String(g.count || 0)));
+      row.className = "cr-row group-row" + (state.group === g.id && !state.subpath ? " active" : "");
+      row.title = (g.alias && g.alias !== g.name) ? `${g.name}（${g.alias}）` : g.name;
+
+      const av = el("span", "cr-avatar");
+      const firstChar = Array.from(String(g.name || "?").trim())[0] || "?";
+      av.appendChild(el("span", "", firstChar.toUpperCase()));
+      if (g.avatar) {
+        const img = document.createElement("img");
+        img.src = thumbUrl(g.avatar, 120);
+        img.alt = "";
+        img.loading = "lazy";
+        img.decoding = "async";
+        img.addEventListener("error", () => { img.remove(); });
+        av.appendChild(img);
+      }
+
+      const workCnt = Number(g.workCount != null ? g.workCount : (g.count || 0));
+      const body = el("span", "cr-body");
+      body.appendChild(el("span", "cr-name", g.name));
+      body.appendChild(el("span", "cr-meta", formatGroupMeta(g.kindCounts, workCnt, profile)));
+
+      const side = el("span", "cr-side");
+      const newCnt = Number(g.latestNew || 0);
+      if (newCnt > 0) {
+        side.appendChild(el("span", "cr-new", `+${newCnt}`));
+      } else {
+        const dStr = formatCompactDate(g.latestDate, g.mtime);
+        side.appendChild(el("span", "cr-date", dStr || String(workCnt)));
+      }
+
+      row.appendChild(av);
+      row.appendChild(body);
+      row.appendChild(side);
       row.addEventListener("click", () => selectGroup(g.id, ""));
       wrap.appendChild(row);
     }

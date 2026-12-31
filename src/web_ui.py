@@ -128,15 +128,16 @@ def _gallery_runtime_url(ctrl, sid, mgr=None, group=""):
         return f"{base}/gallery/?{urlencode(qs)}"
 
 
-def _try_open_gallery(ctrl, roots, title, profile, initial_group=""):
+def _try_open_gallery(ctrl, roots, title, profile, initial_group="", group_meta=None):
     """注册根目录并拉起内置画廊窗口；成功返回 (True, url, sid)，失败返回 (False, '', '')。"""
     try:
         if not os.path.isfile(media_gallery.gallery_index_html_path()):
             return False, "", ""
         mgr = _ensure_gallery_manager(ctrl)
-        sid = mgr.register_roots(
-            roots, title=title, profile=profile, initial_group=initial_group
-        )
+        kwargs = {"title": title, "profile": profile, "initial_group": initial_group}
+        if group_meta:
+            kwargs["group_meta"] = group_meta
+        sid = mgr.register_roots(roots, **kwargs)
         url = _gallery_runtime_url(ctrl, sid, mgr, group=initial_group)
         if media_gallery.open_gallery_window(url, title=title):
             return True, url, sid
@@ -235,8 +236,8 @@ def _impl_homepage_open_folder(ctrl, dest, name="", mode="gallery"):
     return _open_via_explorer(p)
 
 
-def _homepage_target_dir_map(cfg, hp):
-    """从主页日更快照提取各目标实际落盘目录（取不到快照时回退 target.dest）。"""
+def _homepage_target_entries(cfg, hp):
+    """从主页日更快照提取各目标 (id, 实际目录, 友好名, 本轮新增数)。"""
     snap_targets = []
     try:
         snap = homepage_monitor.refresh_counts(cfg) or {}
@@ -248,41 +249,64 @@ def _homepage_target_dir_map(cfg, hp):
     }
     out = []
     for t in hp.get("targets") or []:
+        tid = str(t.get("id") or "")
         dest = str(t.get("dest") or "").strip()
-        st = snap_map.get(str(t.get("id") or "")) or {}
+        st = snap_map.get(tid) or {}
         tdir = str(st.get("target_dir") or "").strip()
         local = tdir if (tdir and os.path.isdir(tdir)) else dest
         if local and os.path.isdir(local):
-            out.append((str(t.get("id") or ""), os.path.realpath(local)))
+            real_dir = os.path.realpath(local)
+            friendly = str(t.get("name") or "").strip() or os.path.basename(os.path.normpath(real_dir))
+            try:
+                latest_new = max(0, int(st.get("current_new_count") or 0))
+            except (TypeError, ValueError):
+                latest_new = 0
+            out.append((tid, real_dir, friendly, latest_new))
     return out
+
+
+def _homepage_target_dir_map(cfg, hp):
+    """从主页日更快照提取各目标实际落盘目录（取不到快照时回退 target.dest）。"""
+    return [(tid, real_dir) for tid, real_dir, _, _ in _homepage_target_entries(cfg, hp)]
 
 
 def _impl_homepage_open_gallery(ctrl, initial_target_id="", initial_group=""):
     """路由 /api/homepage/open-gallery：把全部实际存在的日更目录聚合成多根画廊。"""
     cfg = _load_cfg_safe()
     hp = config.normalize_homepage_monitor(cfg.get("homepage_monitor"))
-    pairs = _homepage_target_dir_map(cfg, hp)
+    entries = _homepage_target_entries(cfg, hp)
     dirs = []
+    group_meta = []
     dir_owner = {}
-    for tid, real_dir in pairs:
+    for tid, real_dir, friendly, latest_new in entries:
         key = os.path.normcase(real_dir)
         if key in dir_owner:
+            owner_idx = dir_owner[key]
+            group_meta[owner_idx]["latestNew"] += latest_new
+            if not group_meta[owner_idx]["name"] and friendly:
+                group_meta[owner_idx]["name"] = friendly
             continue
         dir_owner[key] = len(dirs)
         dirs.append(real_dir)
+        group_meta.append({
+            "name": friendly,
+            "alias": os.path.basename(os.path.normpath(real_dir)) or friendly,
+            "latestNew": latest_new,
+        })
     if not dirs:
         return {"ok": False, "error": "暂无已存在的本地日更目录"}
 
     initial_group = str(initial_group or "").strip()
     if not initial_group and initial_target_id:
         wanted = str(initial_target_id)
-        for idx, (tid, real_dir) in enumerate(pairs):
+        for tid, real_dir, _, _ in entries:
             if tid == wanted and os.path.normcase(real_dir) in dir_owner:
                 initial_group = f"@{dir_owner[os.path.normcase(real_dir)]}"
                 break
 
     ok, url, sid = _try_open_gallery(
-        ctrl, dirs, title="主页日更画廊", profile="douyin", initial_group=initial_group
+        ctrl, dirs, title="主页日更画廊", profile="douyin",
+        initial_group=initial_group, group_meta=group_meta,
     )
     if ok:
         return {

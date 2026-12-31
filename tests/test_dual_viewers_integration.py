@@ -29,8 +29,8 @@ import media_gallery  # noqa: E402
 import uke_viewer  # noqa: E402
 import web_ui  # noqa: E402
 
-MEDIA_GALLERY_SHA256 = "f948674602d8f661ca16b936618814a88c1a40efe473ca84c9e050d8eebcabb2"
-GALLERY_HTML_SHA256 = "95f9daf912ff301dec8502afd29111d8c336fdfcfca6c31f95f4d73f6ac479a1"
+MEDIA_GALLERY_SHA256 = "91a7c6edb624850d8e176b3b77d56681ed3945590b766ed41ca981cb55a6e63a"
+GALLERY_HTML_SHA256 = "ed1b0257d2028599ad10b00a1593b3f50f470746b45cf39ba732f37b119eeeda"
 P27_COMMIT = "2363411b1f6c1925f1f06c033365b380576307e3"
 
 
@@ -768,6 +768,24 @@ class WebUiDualRouteTests(unittest.TestCase):
             # 显式 initial_group 优先
             r3 = self.ctrl.homepage_open_gallery(initial_target_id="t-b", initial_group="@0")
             self.assertEqual(r3["initial_group"], "@0")
+
+    def test_homepage_open_gallery_passes_friendly_name_and_latest_new(self):
+        cfg, snap = self._mock_hp_cfg()
+        snap["targets"][0]["current_new_count"] = 7
+        snap["targets"][1]["current_new_count"] = 0
+        with mock.patch.object(web_ui.config, "load", return_value=cfg), \
+                mock.patch.object(web_ui.homepage_monitor, "refresh_counts", return_value=snap), \
+                mock.patch.object(web_ui.media_gallery, "open_gallery_window", return_value=True):
+            res = self.ctrl.homepage_open_gallery()
+            self.assertTrue(res["ok"])
+            mgr = self.ctrl._ensure_gallery_manager()
+            payload = mgr.scan_session(res["sid"])
+            self.assertEqual(payload["totalNew"], 7)
+            by_id = {g["id"]: g for g in payload["groups"]}
+            self.assertEqual(by_id["@0"]["name"], "甲")
+            self.assertEqual(by_id["@0"]["latestNew"], 7)
+            self.assertEqual(by_id["@1"]["name"], "乙")
+            self.assertEqual(by_id["@1"]["latestNew"], 0)
 
     def test_homepage_open_gallery_no_valid_dirs_and_route(self):
         cfg, snap = self._mock_hp_cfg()

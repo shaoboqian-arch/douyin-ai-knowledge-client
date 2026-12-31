@@ -362,6 +362,113 @@ def _fmt_mtime(mtime: float) -> str:
         return ""
 
 
+def _fmt_short_date(mtime: float) -> str:
+    try:
+        ts = float(mtime or 0.0)
+        if ts <= 0:
+            return ""
+        return time.strftime("%Y-%m-%d", time.localtime(ts))
+    except (OSError, OverflowError, ValueError):
+        return ""
+
+
+_GROUP_KIND_KEYS = ("album", "image", "photo", "live", "video", "audio", "doc", "chat")
+
+
+def _empty_kind_counts() -> dict:
+    return {k: 0 for k in _GROUP_KIND_KEYS}
+
+
+def _summarize_group_items(items: list) -> dict:
+    """单遍按分组聚合归一化作品统计与最新封面头像路径。"""
+    buckets = {}
+    ordered = sorted(
+        items,
+        key=lambda x: (float(x.get("mtime") or 0.0), str(x.get("name") or "")),
+        reverse=True,
+    )
+    for it in ordered:
+        gid = it.get("group")
+        if not gid:
+            continue
+        b = buckets.get(gid)
+        if b is None:
+            b = {
+                "workCount": 0,
+                "kindCounts": _empty_kind_counts(),
+                "size": 0,
+                "mtime": 0.0,
+                "latestDate": "",
+                "avatar": "",
+                "_avatarRank": 99,
+            }
+            buckets[gid] = b
+        b["workCount"] += 1
+        k = it.get("kind")
+        if k in b["kindCounts"]:
+            b["kindCounts"][k] += 1
+        b["size"] += int(it.get("size") or 0)
+        mt = float(it.get("mtime") or 0.0)
+        if mt > b["mtime"]:
+            b["mtime"] = mt
+        # 按时间倒序挑选最佳封面：图/套图/实况 > 有封面的聊天记录 > 视频抽帧
+        cand = ""
+        rank = 99
+        if k in ("image", "album", "live"):
+            cand = str(it.get("cover") or it.get("path") or "")
+            rank = 1
+        elif k == "chat" and it.get("cover"):
+            cand = str(it.get("cover") or "")
+            rank = 2
+        elif k == "video" and it.get("path"):
+            cand = str(it.get("path") or "")
+            rank = 3
+        if cand and rank < b["_avatarRank"]:
+            b["avatar"] = cand
+            b["_avatarRank"] = rank
+
+    out = {}
+    for gid, b in buckets.items():
+        b["kindCounts"]["photo"] = b["kindCounts"]["album"] + b["kindCounts"]["image"]
+        b["latestDate"] = _fmt_short_date(b["mtime"])
+        b.pop("_avatarRank", None)
+        out[gid] = b
+    return out
+
+
+def _normalize_group_meta(group_meta, real_roots: list) -> dict:
+    """规范化可选分组元信息（仅白名单通用字段：name / alias / latestNew）。"""
+    out = {}
+    if not group_meta:
+        return out
+
+    def _clean_entry(raw):
+        if not isinstance(raw, dict):
+            return None
+        name = str(raw.get("name") or "").strip()
+        alias = str(raw.get("alias") or "").strip()
+        try:
+            latest_new = max(0, int(raw.get("latestNew") or 0))
+        except (TypeError, ValueError):
+            latest_new = 0
+        return {"name": name, "alias": alias, "latestNew": latest_new}
+
+    if isinstance(group_meta, (list, tuple)):
+        for idx, raw in enumerate(group_meta):
+            if idx >= len(real_roots):
+                break
+            entry = _clean_entry(raw)
+            if entry:
+                out[f"@{idx}"] = entry
+    elif isinstance(group_meta, dict):
+        for k, raw in group_meta.items():
+            gid = str(k or "").strip()
+            entry = _clean_entry(raw)
+            if gid and entry:
+                out[gid] = entry
+    return out
+
+
 def _safe_stat(path: str):
     try:
         return os.stat(path)
@@ -562,7 +669,7 @@ class GalleryManager:
         self._trasher = trasher
 
     def register_roots(self, roots=None, title: str = "", profile: str = "auto",
-                      initial_group: str = "", root=None) -> str:
+                      initial_group: str = "", root=None, group_meta=None) -> str:
         if roots is None:
             roots = root
         if isinstance(roots, (str, os.PathLike)):
@@ -570,16 +677,23 @@ class GalleryManager:
         if not isinstance(roots, (list, tuple)):
             raise GalleryError(400, "根目录必须是路径或路径列表")
         real_roots = []
-        for r in roots:
+        raw_meta_aligned = []
+        is_meta_seq = isinstance(group_meta, (list, tuple))
+        for raw_idx, r in enumerate(roots):
             real = os.path.realpath(os.fspath(r))
             if not os.path.isdir(real):
                 raise GalleryError(400, f"目录不存在：{real}")
             if real not in real_roots:
                 real_roots.append(real)
+                if is_meta_seq:
+                    raw_meta_aligned.append(group_meta[raw_idx] if raw_idx < len(group_meta) else None)
         if not real_roots:
             raise GalleryError(400, "至少需要一个有效目录")
         if profile not in ("auto", "wechat", "douyin", "folder"):
             profile = "auto"
+        norm_meta = _normalize_group_meta(
+            raw_meta_aligned if is_meta_seq else group_meta, real_roots
+        )
         sid = secrets.token_urlsafe(18)
         default_title = title or os.path.basename(os.path.normpath(real_roots[0])) or real_roots[0]
         session = {
@@ -589,6 +703,9 @@ class GalleryManager:
             "profile": profile,
             "initial_group": str(initial_group or ""),
             "created_at": time.time(),
+            "group_meta": norm_meta,
+            "group_stats": {},
+            "all_groups_scanned": False,
             "cache": {},
         }
         with self._lock:
@@ -662,21 +779,28 @@ class GalleryManager:
                 return f"@{idx}/{rel_s}" if rel_s else f"@{idx}"
         raise GalleryError(403, "路径不在会话根目录内")
 
+    def _group_display_name(self, sess: dict, gid: str, fallback: str) -> str:
+        meta = (sess.get("group_meta") or {}).get(gid) or {}
+        custom = str(meta.get("name") or "").strip()
+        return custom if custom else fallback
+
     def _group_meta_for(self, sess: dict, abs_path: str):
         """返回 (group_id, group_name, is_root_scatter)。"""
         roots = sess["roots"]
         if len(roots) > 1:
             for idx, r in enumerate(roots):
                 if _is_within(abs_path, r):
-                    name = os.path.basename(os.path.normpath(r)) or f"目录 {idx + 1}"
-                    return f"@{idx}", name, False
-            return f"@{0}", os.path.basename(os.path.normpath(roots[0])), False
+                    gid = f"@{idx}"
+                    raw_name = os.path.basename(os.path.normpath(r)) or f"目录 {idx + 1}"
+                    return gid, self._group_display_name(sess, gid, raw_name), False
+            raw_name = os.path.basename(os.path.normpath(roots[0]))
+            return "@0", self._group_display_name(sess, "@0", raw_name), False
         r = roots[0]
         rel = os.path.relpath(abs_path, r)
         if rel == "." or os.sep not in rel:
-            return ROOT_GROUP_ID, ROOT_GROUP_NAME, True
+            return ROOT_GROUP_ID, self._group_display_name(sess, ROOT_GROUP_ID, ROOT_GROUP_NAME), True
         first = rel.split(os.sep)[0]
-        return first, first, False
+        return first, self._group_display_name(sess, first, first), False
 
     def _is_chat_pack(self, dir_abs: str) -> bool:
         index_p = os.path.join(dir_abs, "index.html")
@@ -1235,25 +1359,23 @@ class GalleryManager:
             items.append(base)
         return items
 
-    def _build_groups(self, sess: dict) -> list:
-        groups = []
+    def _discover_group_skeletons(self, sess: dict) -> list:
+        """轻量枚举分组骨架（仅 os.scandir / stat，不做二次全量 os.walk）。"""
+        skeletons = []
         if len(sess["roots"]) > 1:
             for idx, r in enumerate(sess["roots"]):
-                stats = _dir_walk_stats(r, r)
-                name = os.path.basename(os.path.normpath(r)) or sess["title"]
-                groups.append({
+                st = _safe_stat(r)
+                raw_name = os.path.basename(os.path.normpath(r)) or sess["title"]
+                skeletons.append({
                     "id": f"@{idx}",
-                    "name": name,
+                    "rawName": raw_name,
                     "path": f"@{idx}",
-                    "count": stats["fileCount"],
-                    "size": stats["size"],
-                    "mtime": stats["mtime"],
-                    "mtimeText": _fmt_mtime(stats["mtime"]),
+                    "dirAbs": r,
+                    "dirMtime": st.st_mtime if st else 0.0,
                 })
-            return groups
+            return skeletons
         r = sess["roots"][0]
-        root_files_count = 0
-        root_files_size = 0
+        has_root_files = False
         root_mtime = 0.0
         try:
             entries = list(os.scandir(r))
@@ -1269,15 +1391,13 @@ class GalleryManager:
                     real_d = os.path.realpath(ent.path)
                     if not _is_within(real_d, r):
                         continue
-                    st = _dir_walk_stats(real_d, r)
-                    groups.append({
+                    st = _safe_stat(real_d)
+                    skeletons.append({
                         "id": ent.name,
-                        "name": ent.name,
+                        "rawName": ent.name,
                         "path": ent.name,
-                        "count": st["fileCount"],
-                        "size": st["size"],
-                        "mtime": st["mtime"],
-                        "mtimeText": _fmt_mtime(st["mtime"]),
+                        "dirAbs": real_d,
+                        "dirMtime": st.st_mtime if st else 0.0,
                     })
                 elif ent.is_file(follow_symlinks=True):
                     if ent.name == BATCH_REPORT_NAME and sess["profile"] in ("auto", "wechat"):
@@ -1287,22 +1407,162 @@ class GalleryManager:
                         continue
                     stf = _safe_stat(real_f)
                     if stf:
-                        root_files_count += 1
-                        root_files_size += stf.st_size
+                        has_root_files = True
                         root_mtime = max(root_mtime, stf.st_mtime)
             except OSError:
                 continue
-        if root_files_count > 0:
-            groups.append({
+        if has_root_files:
+            skeletons.append({
                 "id": ROOT_GROUP_ID,
-                "name": ROOT_GROUP_NAME,
+                "rawName": ROOT_GROUP_NAME,
                 "path": "",
-                "count": root_files_count,
-                "size": root_files_size,
-                "mtime": root_mtime,
-                "mtimeText": _fmt_mtime(root_mtime),
+                "dirAbs": r,
+                "dirMtime": root_mtime,
+            })
+        return skeletons
+
+    def _build_groups(self, sess: dict) -> list:
+        skeletons = self._discover_group_skeletons(sess)
+        g_stats = sess.get("group_stats") or {}
+        g_meta = sess.get("group_meta") or {}
+        groups = []
+        for sk in skeletons:
+            gid = sk["id"]
+            raw_name = sk["rawName"]
+            st_info = g_stats.get(gid) or {}
+            meta_info = g_meta.get(gid) or {}
+            display_name = str(meta_info.get("name") or "").strip() or raw_name
+            alias = str(meta_info.get("alias") or "").strip() or raw_name
+            try:
+                latest_new = max(0, int(meta_info.get("latestNew") or 0))
+            except (TypeError, ValueError):
+                latest_new = 0
+            kc = dict(st_info.get("kindCounts") or _empty_kind_counts())
+            work_count = int(st_info.get("workCount") or 0)
+            total_size = int(st_info.get("size") or 0)
+            eff_mtime = float(st_info.get("mtime") or sk.get("dirMtime") or 0.0)
+            avatar = str(st_info.get("avatar") or "")
+            groups.append({
+                "id": gid,
+                "name": display_name,
+                "alias": alias,
+                "path": sk["path"],
+                "count": work_count,
+                "workCount": work_count,
+                "kindCounts": kc,
+                "avatar": avatar,
+                "size": total_size,
+                "mtime": eff_mtime,
+                "mtimeText": _fmt_mtime(eff_mtime),
+                "latestDate": _fmt_short_date(eff_mtime),
+                "latestNew": latest_new,
             })
         return groups
+
+    def _aggregate_all_stats(self, sess: dict, groups: list, fallback_items: list) -> tuple:
+        """计算跨全部分组的汇总 kindCounts 与 allStats。"""
+        all_kc = _empty_kind_counts()
+        all_size = 0
+        all_count = 0
+        g_stats = sess.get("group_stats") or {}
+        if sess.get("all_groups_scanned") or g_stats:
+            for g in groups:
+                kc = g.get("kindCounts") or {}
+                for k in _GROUP_KIND_KEYS:
+                    all_kc[k] += int(kc.get(k) or 0)
+                all_count += int(g.get("workCount") or 0)
+                all_size += int(g.get("size") or 0)
+        else:
+            for it in fallback_items:
+                k = it.get("kind")
+                if k in all_kc:
+                    all_kc[k] += 1
+                all_count += 1
+                all_size += int(it.get("size") or 0)
+            all_kc["photo"] = all_kc["album"] + all_kc["image"]
+        all_kc["all"] = all_count
+        all_stats = {"count": all_count, "size": all_size, "groups": len(groups)}
+        return all_kc, all_stats
+
+    def _scan_all_items(self, sess: dict, watch_dirs: list) -> list:
+        if len(sess["roots"]) > 1:
+            items = []
+            for idx, r_dir in enumerate(sess["roots"]):
+                gid = f"@{idx}"
+                raw_name = os.path.basename(os.path.normpath(r_dir)) or f"目录 {idx + 1}"
+                g_name = self._group_display_name(sess, gid, raw_name)
+                watch_dirs.append(r_dir)
+                items.extend(self._scan_directory_items(sess, r_dir, recursive=True, group_id=gid, group_name=g_name, watch=watch_dirs))
+        else:
+            items = self._scan_directory_items(sess, sess["roots"][0], recursive=True, group_id=None, group_name="", watch=watch_dirs)
+        items.sort(key=lambda x: (float(x.get("mtime") or 0.0), str(x.get("name") or "")), reverse=True)
+        return items
+
+    def _compose_scan_payload(self, sess: dict, sid: str, clean_sub: str, grp_key: str,
+                              breadcrumbs: list, items: list, groups: list) -> dict:
+        crumb_list = [{"name": sess["title"], "path": ""}] + breadcrumbs
+        report = None
+        active_profile = sess["profile"]
+        report_abs = os.path.join(sess["roots"][0], BATCH_REPORT_NAME)
+        if sess["profile"] in ("auto", "wechat") and os.path.isfile(report_abs):
+            rst = _safe_stat(report_abs)
+            report = {
+                "name": BATCH_REPORT_NAME,
+                "path": BATCH_REPORT_NAME,
+                "size": rst.st_size if rst else 0,
+                "mtime": rst.st_mtime if rst else 0,
+                "mtimeText": _fmt_mtime(rst.st_mtime) if rst else "",
+            }
+            if sess["profile"] == "auto":
+                active_profile = "wechat"
+
+        counts = {"all": len(items), "image": 0, "album": 0, "photo": 0, "live": 0, "video": 0, "audio": 0, "doc": 0, "chat": 0, "archive": 0}
+        total_size = 0
+        for it in items:
+            k = it.get("kind")
+            if k in counts:
+                counts[k] += 1
+            total_size += int(it.get("size") or 0)
+        counts["photo"] = counts["image"] + counts["album"]
+        counts["archive"] = counts["chat"]
+
+        all_counts, all_stats = self._aggregate_all_stats(sess, groups, items)
+        total_new = sum(int(g.get("latestNew") or 0) for g in groups)
+
+        return {
+            "ok": True,
+            "sid": sid,
+            "title": sess["title"],
+            "profile": active_profile,
+            "requestedProfile": sess["profile"],
+            "initialGroup": sess["initial_group"],
+            "subpath": clean_sub,
+            "group": grp_key if grp_key != "" else "",
+            "breadcrumbs": crumb_list,
+            "groups": groups,
+            "items": items,
+            "counts": counts,
+            "allCounts": all_counts,
+            "allStats": all_stats,
+            "totalNew": total_new,
+            "report": report,
+            "stats": {
+                "count": len(items),
+                "size": total_size,
+                "groups": len(groups),
+            },
+            "fromCache": False,
+            "scannedAt": time.time(),
+        }
+
+    @staticmethod
+    def _build_watch_entries(watched_dirs: list) -> list:
+        dirs_to_watch = list(dict.fromkeys(watched_dirs))[:2000]
+        entries = []
+        for d in dirs_to_watch:
+            st_d = _safe_stat(d)
+            entries.append((d, st_d.st_mtime_ns if st_d else -1))
+        return entries
 
     @staticmethod
     def _cache_valid(entry: dict) -> bool:
@@ -1335,6 +1595,12 @@ class GalleryManager:
         else:
             grp_key = ""
 
+        if refresh:
+            with self._lock:
+                sess["cache"].clear()
+                sess["group_stats"] = {}
+                sess["all_groups_scanned"] = False
+
         cache_key = (clean_sub, grp_key or "")
         with self._lock:
             hit = sess["cache"].get(cache_key)
@@ -1347,19 +1613,34 @@ class GalleryManager:
         if clean_sub:
             acc = []
             for seg in clean_sub.split("/"):
-                if seg.startswith("@"):
-                    acc.append(seg)
-                else:
-                    acc.append(seg)
+                acc.append(seg)
                 prefix = "/".join(acc)
-                breadcrumbs.append({"name": seg if not seg.startswith("@") else os.path.basename(self.resolve_path(sid, prefix, allow_root=True)), "path": prefix})
+                seg_name = seg if not seg.startswith("@") else self._group_display_name(
+                    sess, seg, os.path.basename(self.resolve_path(sid, prefix, allow_root=True))
+                )
+                breadcrumbs.append({"name": seg_name, "path": prefix})
 
         watched_dirs = [base_dir]
+        all_items_for_cache = None
+        all_watched_dirs = None
         if clean_sub:
             items = self._scan_directory_items(sess, base_dir, recursive=False, group_id=None, group_name="", watch=watched_dirs)
             for it in items:
                 sample = self.resolve_path(sid, it["path"], allow_root=True, must_exist=False)
                 it["group"], it["groupName"] = self._top_group_of(sess, sample)
+            items.sort(key=lambda x: (float(x.get("mtime") or 0.0), str(x.get("name") or "")), reverse=True)
+        elif not grp_key:
+            items = self._scan_all_items(sess, watched_dirs)
+            sess["group_stats"] = _summarize_group_items(items)
+            sess["all_groups_scanned"] = True
+        elif not sess.get("all_groups_scanned"):
+            # 首次直接带分组打开时执行一次全量扫描，确保侧栏全部分组都有头像、作品明细与日期，并缓存「全部」视图
+            all_watched_dirs = [sess["roots"][0]]
+            all_items_for_cache = self._scan_all_items(sess, all_watched_dirs)
+            sess["group_stats"] = _summarize_group_items(all_items_for_cache)
+            sess["all_groups_scanned"] = True
+            items = [it for it in all_items_for_cache if it.get("group") == grp_key]
+            watched_dirs = list(all_watched_dirs)
         elif grp_key == ROOT_GROUP_ID:
             r = sess["roots"][0]
             raw = []
@@ -1370,116 +1651,59 @@ class GalleryManager:
                             continue
                         stf = _safe_stat(ent.path)
                         if stf:
-                            raw.append((os.path.realpath(ent.path), ROOT_GROUP_ID, ROOT_GROUP_NAME))
+                            raw.append((os.path.realpath(ent.path), ROOT_GROUP_ID, self._group_display_name(sess, ROOT_GROUP_ID, ROOT_GROUP_NAME)))
             except OSError:
                 pass
             items = self._normalize_files(sess, raw)
-        elif grp_key:
+            items.sort(key=lambda x: (float(x.get("mtime") or 0.0), str(x.get("name") or "")), reverse=True)
+            grp_summary = _summarize_group_items(items)
+            if ROOT_GROUP_ID in grp_summary:
+                sess["group_stats"][ROOT_GROUP_ID] = grp_summary[ROOT_GROUP_ID]
+            else:
+                sess["group_stats"].pop(ROOT_GROUP_ID, None)
+        else:
             is_index_group = bool(re.match(r"^@\d+$", grp_key))
             g_abs = self.resolve_path(sid, grp_key, allow_root=is_index_group, must_exist=True)
-            g_name = os.path.basename(os.path.normpath(g_abs)) if is_index_group else (os.path.basename(grp_key) or grp_key)
+            raw_gname = os.path.basename(os.path.normpath(g_abs)) if is_index_group else (os.path.basename(grp_key) or grp_key)
+            g_name = self._group_display_name(sess, grp_key, raw_gname)
             items = self._scan_directory_items(sess, g_abs, recursive=True, group_id=grp_key, group_name=g_name, watch=watched_dirs)
-        elif len(sess["roots"]) > 1:
-            # 多根会话默认「全部」视图：合并全部根目录并递归平铺
-            items = []
-            for idx, r_dir in enumerate(sess["roots"]):
-                g_name = os.path.basename(os.path.normpath(r_dir)) or f"目录 {idx + 1}"
-                watched_dirs.append(r_dir)
-                items.extend(self._scan_directory_items(sess, r_dir, recursive=True, group_id=f"@{idx}", group_name=g_name, watch=watched_dirs))
-        else:
-            items = self._scan_directory_items(sess, base_dir, recursive=True, group_id=None, group_name="", watch=watched_dirs)
+            items.sort(key=lambda x: (float(x.get("mtime") or 0.0), str(x.get("name") or "")), reverse=True)
+            grp_summary = _summarize_group_items(items)
+            if grp_key in grp_summary:
+                sess["group_stats"][grp_key] = grp_summary[grp_key]
+            else:
+                sess["group_stats"].pop(grp_key, None)
 
-        # 默认严格按内容时间戳倒序排列
-        items.sort(key=lambda x: (float(x.get("mtime") or 0.0), str(x.get("name") or "")), reverse=True)
-
-        # 根目录分组单独视图时也返回完整分组列表；全量视图同步各分组最新内容时间
         groups = self._build_groups(sess)
-        if not clean_sub and not grp_key:
-            g_max_mt = {}
-            for it in items:
-                gid = it.get("group")
-                mt = float(it.get("mtime") or 0.0)
-                if gid and mt > g_max_mt.get(gid, 0.0):
-                    g_max_mt[gid] = mt
-            for g in groups:
-                if g["id"] in g_max_mt:
-                    g["mtime"] = g_max_mt[g["id"]]
-                    g["mtimeText"] = _fmt_mtime(g["mtime"])
-
-        # 面包屑补齐根节点标识
-        crumb_list = [{"name": sess["title"], "path": ""}] + breadcrumbs
-        report = None
-        active_profile = sess["profile"]
-        report_abs = os.path.join(sess["roots"][0], BATCH_REPORT_NAME)
-        if sess["profile"] in ("auto", "wechat") and os.path.isfile(report_abs):
-            rst = _safe_stat(report_abs)
-            report = {
-                "name": BATCH_REPORT_NAME,
-                "path": BATCH_REPORT_NAME,
-                "size": rst.st_size if rst else 0,
-                "mtime": rst.st_mtime if rst else 0,
-                "mtimeText": _fmt_mtime(rst.st_mtime) if rst else "",
-            }
-            if sess["profile"] == "auto":
-                active_profile = "wechat"
-
-        counts = {"all": len(items), "image": 0, "album": 0, "photo": 0, "live": 0, "video": 0, "audio": 0, "doc": 0, "chat": 0, "archive": 0}
-        total_size = 0
-        for it in items:
-            k = it.get("kind")
-            if k in counts:
-                counts[k] += 1
-            total_size += int(it.get("size") or 0)
-        counts["photo"] = counts["image"] + counts["album"]
-        counts["archive"] = counts["chat"]
-
-        payload = {
-            "ok": True,
-            "sid": sid,
-            "title": sess["title"],
-            "profile": active_profile,
-            "requestedProfile": sess["profile"],
-            "initialGroup": sess["initial_group"],
-            "subpath": clean_sub,
-            "group": grp_key if grp_key != "" else "",
-            "breadcrumbs": crumb_list,
-            "groups": groups,
-            "items": items,
-            "counts": counts,
-            "report": report,
-            "stats": {
-                "count": len(items),
-                "size": total_size,
-                "groups": len(groups),
-            },
-            "fromCache": False,
-            "scannedAt": time.time(),
-        }
-        dirs_to_watch = list(dict.fromkeys(watched_dirs))[:2000]
-        entries = []
-        for d in dirs_to_watch:
-            st_d = _safe_stat(d)
-            entries.append((d, st_d.st_mtime_ns if st_d else -1))
+        payload = self._compose_scan_payload(sess, sid, clean_sub, grp_key, breadcrumbs, items, groups)
+        watch_entries = self._build_watch_entries(watched_dirs)
         with self._lock:
-            sess["cache"][cache_key] = {"dirs": entries, "result": payload}
+            if all_items_for_cache is not None and all_watched_dirs is not None:
+                all_payload = self._compose_scan_payload(sess, sid, "", "", [], all_items_for_cache, groups)
+                sess["cache"][("", "")] = {"dirs": self._build_watch_entries(all_watched_dirs), "result": all_payload}
+            sess["cache"][cache_key] = {"dirs": watch_entries, "result": payload}
         return dict(payload)
 
     def _top_group_of(self, sess: dict, abs_path: str):
         r = self._primary_root_for(sess, abs_path)
         if len(sess["roots"]) > 1:
             idx = sess["roots"].index(r)
-            return f"@{idx}", os.path.basename(os.path.normpath(r)) or f"目录 {idx + 1}"
+            gid = f"@{idx}"
+            raw_name = os.path.basename(os.path.normpath(r)) or f"目录 {idx + 1}"
+            return gid, self._group_display_name(sess, gid, raw_name)
         rel = os.path.relpath(abs_path, r)
         if rel == "." or os.sep not in rel:
-            return ROOT_GROUP_ID, ROOT_GROUP_NAME
+            return ROOT_GROUP_ID, self._group_display_name(sess, ROOT_GROUP_ID, ROOT_GROUP_NAME)
         first = rel.split(os.sep)[0]
-        return first, first
+        return first, self._group_display_name(sess, first, first)
 
     def _invalidate_session(self, sid: str) -> None:
         with self._lock:
             sess = self._sessions.get(sid)
             if sess:
                 sess["cache"].clear()
+                sess["group_stats"] = {}
+                sess["all_groups_scanned"] = False
 
     def read_text(self, sid: str, rel_path, limit: int = MAX_TEXT_BYTES) -> dict:
         clean = _clean_rel(rel_path, allow_empty=False)
