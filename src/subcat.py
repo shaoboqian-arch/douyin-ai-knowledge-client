@@ -164,3 +164,51 @@ def classify(row, transcript=""):
         if found:
             return _result(name, found)
     return _result("其他", [])
+
+
+# 非 AI「其他收藏」两级展示分组（不改变 NON_AI_SUBS 与 manifest 目录结构）
+NON_AI_GROUP_MAP = {
+    "娱乐与游戏": "文娱与二次元",
+    "影视与动漫": "文娱与二次元",
+    "音乐与才艺": "文娱与二次元",
+    "旅行与城市": "生活与出行",
+    "生活记录": "生活与出行",
+    "美食": "生活与出行",
+    "知识科普": "知识与职场",
+    "职场与财经": "知识与职场",
+    "情感与成长": "知识与职场",
+    "数码与工具": "数码与创作",
+    "手工与创作": "数码与创作",
+    "健身运动": "运动与健康",
+    "健康与养生": "运动与健康",
+}
+
+OTHER_DETAIL_RULES = (
+    ("文娱与二次元", "二次元与番剧", re.compile(r"二次元|漫改|国漫|日漫|手办|cos|周边|番剧", re.I)),
+    ("文娱与二次元", "游戏与电竞", re.compile(r"电竞|手游|端游|网游|主机|steam|fps|moba|rpg|通关|排位|抽卡|皮肤", re.I)),
+    ("文娱与二次元", "直播与娱乐热点", re.compile(r"直播|主播|网红|女团|男团|热梗|脱口秀|相声|小品|喜剧|吃瓜", re.I)),
+    ("生活与出行", "萌宠与动物", re.compile(r"小猫|小狗|猫咪|狗狗|仓鼠|金丝熊|兔子|鹦鹉|养宠|动物|水族", re.I)),
+    ("生活与出行", "汽车与骑行", re.compile(r"汽车|电车|新能源|越野|摩托|机车|仿赛|骑行|公路车|改装|驾照|车展", re.I)),
+    ("生活与出行", "穿搭与颜值", re.compile(r"穿搭|汉服|古风|妆容|美妆|发型|写真|氛围感|时尚|搭配", re.I)),
+    ("生活与出行", "居家与好物", re.compile(r"居家|好物|种草|家装|租房|搬家|日用|清洁|买房|游乐场", re.I)),
+    ("知识与职场", "对谈与观点", re.compile(r"播客|对谈|访谈|评论|观后感|影评|学问|思辨|社会|时事|新闻", re.I)),
+    ("知识与职场", "星座与心理", re.compile(r"星座|mbti|性格|运势|水瓶|双鱼|白羊|金牛|双子|巨蟹|狮子|处女|天秤|天蝎|射手|摩羯", re.I)),
+    ("知识与职场", "学习与提升", re.compile(r"自我提升|自律|效率|方法|笔记|干货|外语|考研|考公|考证|教育", re.I)),
+    ("数码与创作", "摄影与视觉", re.compile(r"摄影|构图|调色|剪辑|运镜|壁纸|头像|审美|艺术|插画|建筑|空间设计", re.I)),
+    ("运动与健康", "体育与户外", re.compile(r"足球|篮球|网球|乒乓|欧洲杯|世界杯|奥运|马拉松|登山|滑雪|冲浪|户外", re.I)),
+)
+
+
+def classify_other_group(row, transcript="", sub_name=""):
+    """为非 AI 收藏返回展示用两级分组 (group_name, detail_name)。"""
+    sub = str(sub_name or "").strip()
+    if not sub:
+        sub = classify(row, transcript)["子类别"]
+    if sub in NON_AI_GROUP_MAP:
+        return NON_AI_GROUP_MAP[sub], sub
+    text = _text_of(row, transcript)
+    for grp, detail, rx in OTHER_DETAIL_RULES:
+        if rx.search(text):
+            return grp, detail
+    is_album = str(row.get("类型") or "") == "图集"
+    return "综合与未归类", ("未归类图集" if is_album else "未归类视频")

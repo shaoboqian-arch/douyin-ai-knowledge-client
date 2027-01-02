@@ -6,6 +6,7 @@ import ctypes
 import hashlib
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -21,6 +22,13 @@ import sys
 
 
 from engine_pkg.base import _facade
+
+_INVISIBLE_AUTHOR_RX = re.compile(r"[\u200b-\u200f\u2060\ufeff\ufe00-\ufe0f]+")
+
+
+def _clean_author_name(raw) -> str:
+    s = _INVISIBLE_AUTHOR_RX.sub("", str(raw or "")).strip()
+    return s
 
 
 def status(project_dir=None, cfg=None):
@@ -123,6 +131,8 @@ def preflight(frm="", to="", project_dir=None, categories=None, keyword=""):
     tdir = os.path.join(project, "work", "transcripts")
     all_ai_tree = {}
     all_other_subs = {}
+    all_other_tree = {}
+    author_map = {}
     all_ai_total = all_other_total = all_pending = 0
     picked_items = []
     for r in rows:
@@ -136,6 +146,19 @@ def preflight(frm="", to="", project_dir=None, categories=None, keyword=""):
             except OSError:
                 ttext = ""
         a = str(r.get("AI相关") or "").strip()
+        is_album_row = str(r.get("类型") or "") == "图集"
+        author = _clean_author_name(r.get("作者"))
+        if author:
+            an = author_map.setdefault(author, {"name": author, "count": 0, "ai": 0, "other": 0, "video": 0, "album": 0})
+            an["count"] += 1
+            if a == "是":
+                an["ai"] += 1
+            elif a == "否":
+                an["other"] += 1
+            if is_album_row:
+                an["album"] += 1
+            else:
+                an["video"] += 1
         sub_name = ""
         if a in ("是", "否"):
             sub_name = _facade().subcat.classify(r, ttext)["子类别"]
@@ -148,6 +171,10 @@ def preflight(frm="", to="", project_dir=None, categories=None, keyword=""):
             else:
                 all_other_total += 1
                 all_other_subs[sub_name] = all_other_subs.get(sub_name, 0) + 1
+                ogrp, odetail = _facade().subcat.classify_other_group(r, ttext, sub_name=sub_name)
+                onode = all_other_tree.setdefault(ogrp, {"count": 0, "subs": {}})
+                onode["count"] += 1
+                onode["subs"][odetail] = onode["subs"].get(odetail, 0) + 1
         else:
             all_pending += 1
         if _facade().manifest.matches_filters(
@@ -210,6 +237,23 @@ def preflight(frm="", to="", project_dir=None, categories=None, keyword=""):
                 for sn, sc in sorted(node["subs"].items(), key=lambda kv: (-kv[1], kv[0]))
             ],
         })
+    other_groups = []
+    for grp_name, node in sorted(
+        all_other_tree.items(),
+        key=lambda kv: (1 if kv[0] == "综合与未归类" else 0, -kv[1]["count"], kv[0]),
+    ):
+        other_groups.append({
+            "name": grp_name,
+            "count": node["count"],
+            "subs": [
+                {"name": sn, "count": sc}
+                for sn, sc in sorted(node["subs"].items(), key=lambda kv: (-kv[1], kv[0]))
+            ],
+        })
+    top_authors = sorted(
+        author_map.values(),
+        key=lambda x: (-x["count"], -x["ai"], x["name"]),
+    )[:20]
     category_tree = {
         "ai": {"total": all_ai_total, "groups": ai_groups},
         "other": {
@@ -218,6 +262,12 @@ def preflight(frm="", to="", project_dir=None, categories=None, keyword=""):
                 {"name": sn, "count": sc}
                 for sn, sc in sorted(all_other_subs.items(), key=lambda kv: (-kv[1], kv[0]))
             ],
+            "groups": other_groups,
+        },
+        "authors": {
+            "total_authors": len(author_map),
+            "total_works": len(rows),
+            "top": top_authors,
         },
         "pending": all_pending,
     }

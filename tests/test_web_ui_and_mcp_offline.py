@@ -397,7 +397,42 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(len(tree["ai"]["groups"][0]["subs"]) >= 1)
         self.assertEqual(tree["other"]["total"], 1)
         self.assertTrue(len(tree["other"]["subs"]) == 1)
+        self.assertEqual(tree["other"]["groups"][0]["name"], "生活与出行")
+        self.assertEqual(tree["other"]["groups"][0]["count"], 1)
         self.assertEqual(tree["pending"], 1)
+        self.assertIn("authors", tree)
+        self.assertEqual(tree["authors"]["total_works"], 4)
+
+    def test_preflight_other_detail_rules_and_top20_authors(self):
+        rows = [
+            {"作品ID": "10", "类型": "视频", "AI相关": "否", "作者": "作者甲\u200b", "标题/文案": "可爱猫咪日常", "发布时间": "2026-12-01"},
+            {"作品ID": "11", "类型": "图集", "AI相关": "否", "作者": "作者甲", "标题/文案": "随便拍拍", "发布时间": "2026-12-02"},
+            {"作品ID": "12", "类型": "视频", "AI相关": "是", "AI类别": "AI效率办公", "作者": "作者甲", "标题/文案": "提示词技巧", "发布时间": "2026-12-03"},
+        ]
+        # 构造 22 位额外作者以验证 TOP 20 截断与排序
+        for i in range(22):
+            rows.append({
+                "作品ID": str(100 + i), "类型": "视频", "AI相关": "否",
+                "作者": f"作者{i:02d}", "标题/文案": "星座性格解析", "发布时间": "2026-12-04",
+            })
+        with mock.patch.object(web_ui.engine, "status", return_value={"project_ok": True, "project_dir": "D:/fake", "kb_dir": ""}), \
+             mock.patch.object(web_ui.engine, "load_rows", return_value=rows), \
+             mock.patch.object(web_ui.engine, "load_concepts", return_value={}):
+            pre = web_ui.engine.preflight("", "")
+        self.assertTrue(pre["ok"])
+        other_groups = {g["name"]: g for g in pre["category_tree"]["other"]["groups"]}
+        self.assertIn("生活与出行", other_groups)
+        self.assertIn("知识与职场", other_groups)
+        self.assertIn("综合与未归类", other_groups)
+        self.assertEqual(pre["category_tree"]["other"]["groups"][-1]["name"], "综合与未归类")
+        # 零宽字符已清洗合并，作者甲共 3 条（AI 1 / 其他 2）排第 1
+        authors = pre["category_tree"]["authors"]
+        self.assertEqual(authors["total_authors"], 23)
+        self.assertEqual(len(authors["top"]), 20)
+        self.assertEqual(authors["top"][0]["name"], "作者甲")
+        self.assertEqual(authors["top"][0]["count"], 3)
+        self.assertEqual(authors["top"][0]["ai"], 1)
+        self.assertEqual(authors["top"][0]["other"], 2)
 
     def test_gaps_payload(self):
         c = bare_controller()

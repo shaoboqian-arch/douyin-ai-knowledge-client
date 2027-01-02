@@ -25,11 +25,13 @@ def main():
     assert "overflow-y: auto;" in app_css and "min-height: 0;" in app_css, ".view must scroll cleanly when content exceeds viewport"
     assert ".view[hidden]" in app_css, ".view[hidden] must force display: none"
     assert ".modal-box:hover" in app_css, ".modal-box:hover must override .lg-card:hover glow"
-    for needle in (".hp-icon-btn", ".hp-row-right", "margin-left: -0.04em", "padding-left: 102px"):
+    for needle in (".hp-icon-btn", ".hp-row-right", "margin-left: -0.04em", "padding-left: 102px",
+                   ".cat-sub-drawer", "grid-template-rows: 0fr", ".author-grid", ".author-row"):
         assert needle in app_css, f"app.css missing {needle}"
+    assert "grid-column: 1 / -1;" not in app_css, ".cat-row-wrap should expand vertically in place"
     with open(os.path.join(ROOT, "src", "ui", "index.html"), "r", encoding="utf-8") as hf:
         index_html = hf.read()
-    for needle in ("cat-dist-section", "report-live-banner", "btn-report-close",
+    for needle in ("cat-dist-section", "author-rank-section", "author-grid", "report-live-banner", "btn-report-close",
                    "btn-gaps-close", "btn-cat-filter", "input-keyword", "cat-filter-pop",
                    "export-tip-pop", "gap-wrap", "phase-row", "state-countdown"):
         assert needle in index_html, f"index.html missing {needle}"

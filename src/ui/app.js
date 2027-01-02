@@ -24,8 +24,8 @@
     reportModalOpen: false,
     catTab: "all",
     filterCategories: [],
-    expandedAiCats: new Set(),
     lastCatSig: "",
+    lastAuthorSig: "",
     lastHpSig: "",
     transientId: "",
     transientTimer: null,
@@ -350,27 +350,277 @@
     return p > 0 && p < 1 ? "<1%" : `${Math.round(p)}%`;
   }
 
+  function renderCategoryGroupBlock(opts) {
+    const title = opts.title || "";
+    const isAi = Boolean(opts.isAi);
+    const total = Number(opts.total || 0);
+    const grandTotal = Number(opts.grandTotal || 0);
+    const groups = Array.isArray(opts.groups) ? opts.groups : [];
+    const hasExpandable = groups.some((g) => Array.isArray(g.subs) && g.subs.length > 0);
+
+    const group = document.createElement("div");
+    group.className = "cat-group";
+    const head = document.createElement("div");
+    head.className = "cat-group-head";
+    const lbl = document.createElement("span");
+    lbl.className = "cat-group-label" + (isAi ? " is-ai" : "");
+    lbl.textContent = `${title} · ${fmt(total)} 条`;
+    const sub = document.createElement("span");
+    sub.className = "cat-group-sub num-hero";
+    sub.textContent = `占全库 ${pctText(total, grandTotal)}` + (hasExpandable ? " · 悬停展开细分" : "");
+    head.appendChild(lbl);
+    head.appendChild(sub);
+    group.appendChild(head);
+
+    const grid = document.createElement("div");
+    grid.className = "cat-grid";
+    const maxCount = Math.max(1, ...groups.map((g) => Number(g.count || 0)));
+
+    const closeOthers = (current) => {
+      grid.querySelectorAll(".cat-row-wrap.is-open").forEach((el) => {
+        if (el !== current) {
+          el.classList.remove("is-open");
+          const btn = el.querySelector(".cat-row");
+          if (btn) btn.setAttribute("aria-expanded", "false");
+        }
+      });
+    };
+
+    for (const g of groups) {
+      const subs = Array.isArray(g.subs) ? g.subs : [];
+      const expandable = subs.length > 0;
+      const gCount = Number(g.count || 0);
+
+      const wrap = document.createElement("div");
+      wrap.className = "cat-row-wrap" + (isAi ? " is-ai" : "");
+
+      const rowEl = document.createElement(expandable ? "button" : "div");
+      if (expandable) {
+        rowEl.type = "button";
+        rowEl.setAttribute("aria-expanded", "false");
+      }
+      rowEl.className = "cat-row" + (expandable ? " is-clickable" : "");
+
+      const bar = document.createElement("span");
+      bar.className = "cat-bar" + (isAi ? " is-ai" : "");
+      bar.style.width = `${Math.max(4, Math.round((gCount / maxCount) * 100))}%`;
+      rowEl.appendChild(bar);
+
+      const nameWrap = document.createElement("span");
+      nameWrap.className = "cat-name";
+      if (expandable) {
+        const caret = document.createElement("span");
+        caret.className = "cat-caret";
+        caret.textContent = "▸";
+        nameWrap.appendChild(caret);
+      }
+      const nt = document.createElement("span");
+      nt.textContent = g.name || "未分类";
+      nameWrap.appendChild(nt);
+      rowEl.appendChild(nameWrap);
+
+      const cntWrap = document.createElement("span");
+      cntWrap.className = "cat-count-wrap num-hero";
+      const cnt = document.createElement("span");
+      cnt.className = "cat-count";
+      cnt.textContent = fmt(gCount);
+      const pct = document.createElement("span");
+      pct.className = "cat-pct";
+      pct.textContent = pctText(gCount, total);
+      cntWrap.appendChild(cnt);
+      cntWrap.appendChild(pct);
+      rowEl.appendChild(cntWrap);
+
+      wrap.appendChild(rowEl);
+
+      if (expandable) {
+        const drawer = document.createElement("div");
+        drawer.className = "cat-sub-drawer";
+        const inner = document.createElement("div");
+        inner.className = "cat-sub-inner";
+        const list = document.createElement("div");
+        list.className = "cat-sub-list";
+        const maxSub = Math.max(1, ...subs.map((sc) => Number(sc.count || 0)));
+
+        for (const sc of subs) {
+          const scCount = Number(sc.count || 0);
+          const item = document.createElement("div");
+          item.className = "cat-sub-item";
+
+          const sBar = document.createElement("span");
+          sBar.className = "cat-sub-bar" + (isAi ? " is-ai" : "");
+          sBar.style.width = `${Math.max(5, Math.round((scCount / maxSub) * 100))}%`;
+          item.appendChild(sBar);
+
+          const sn = document.createElement("span");
+          sn.className = "cat-sub-name";
+          sn.textContent = sc.name || "未分类";
+          sn.title = sc.name || "未分类";
+          item.appendChild(sn);
+
+          const sr = document.createElement("span");
+          sr.className = "cat-sub-right num-hero";
+          const sv = document.createElement("span");
+          sv.className = "cat-sub-num" + (isAi ? " is-ai" : "");
+          sv.textContent = fmt(scCount);
+          const sp = document.createElement("span");
+          sp.className = "cat-sub-pct";
+          sp.textContent = pctText(scCount, gCount);
+          sr.appendChild(sv);
+          sr.appendChild(sp);
+          item.appendChild(sr);
+
+          list.appendChild(item);
+        }
+        inner.appendChild(list);
+        drawer.appendChild(inner);
+        wrap.appendChild(drawer);
+
+        let enterTimer = 0;
+        let leaveTimer = 0;
+        const setOpen = (open) => {
+          if (open) closeOthers(wrap);
+          wrap.classList.toggle("is-open", open);
+          rowEl.setAttribute("aria-expanded", String(open));
+        };
+        wrap.addEventListener("mouseenter", () => {
+          clearTimeout(leaveTimer);
+          enterTimer = window.setTimeout(() => setOpen(true), 75);
+        });
+        wrap.addEventListener("mouseleave", () => {
+          clearTimeout(enterTimer);
+          leaveTimer = window.setTimeout(() => setOpen(false), 140);
+        });
+        wrap.addEventListener("focusin", () => {
+          clearTimeout(leaveTimer);
+          setOpen(true);
+        });
+        wrap.addEventListener("focusout", (ev) => {
+          if (!wrap.contains(ev.relatedTarget)) setOpen(false);
+        });
+        rowEl.addEventListener("click", () => {
+          clearTimeout(enterTimer);
+          clearTimeout(leaveTimer);
+          setOpen(!wrap.classList.contains("is-open"));
+        });
+        drawer.addEventListener("transitionend", (ev) => {
+          if (ev.propertyName === "grid-template-rows") syncHeight(false);
+        });
+      }
+      grid.appendChild(wrap);
+    }
+    group.appendChild(grid);
+    return group;
+  }
+
+  function renderAuthorRank(authorsNode) {
+    const sec = $("author-rank-section");
+    if (!sec) return;
+    const top = (authorsNode && Array.isArray(authorsNode.top)) ? authorsNode.top : [];
+    const totalAuthors = Number((authorsNode && authorsNode.total_authors) || top.length);
+    if (!top.length) {
+      sec.hidden = true;
+      state.lastAuthorSig = "";
+      return;
+    }
+    sec.hidden = false;
+
+    const sig = JSON.stringify(authorsNode);
+    if (sig === state.lastAuthorSig) return;
+    state.lastAuthorSig = sig;
+
+    $("author-total-badge").textContent = `TOP ${top.length} · 共 ${fmt(totalAuthors)} 位作者`;
+
+    const grid = $("author-grid");
+    grid.textContent = "";
+    const maxCnt = Math.max(1, ...top.map((a) => Number(a.count || 0)));
+
+    top.forEach((a, idx) => {
+      const rank = idx + 1;
+      const cnt = Number(a.count || 0);
+      const aiCnt = Number(a.ai || 0);
+      const otherCnt = Number(a.other || 0);
+      const vCnt = Number(a.video || 0);
+      const alCnt = Number(a.album || 0);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "author-row";
+      btn.title = `${a.name} · 共 ${cnt} 条（AI ${aiCnt} / 其他 ${otherCnt} · 视频 ${vCnt} / 图集 ${alCnt}）\n点击填入关键词筛选`;
+
+      const bar = document.createElement("span");
+      bar.className = "author-bar" + (aiCnt > 0 && aiCnt >= otherCnt ? " is-ai" : "");
+      bar.style.width = `${Math.max(4, Math.round((cnt / maxCnt) * 100))}%`;
+      btn.appendChild(bar);
+
+      const left = document.createElement("span");
+      left.className = "author-left";
+      const rEl = document.createElement("span");
+      rEl.className = "author-rank num-hero" + (rank <= 3 ? ` top-${rank}` : "");
+      rEl.textContent = String(rank);
+      const nEl = document.createElement("span");
+      nEl.className = "author-name";
+      nEl.textContent = a.name || "未知作者";
+      left.appendChild(rEl);
+      left.appendChild(nEl);
+      btn.appendChild(left);
+
+      const right = document.createElement("span");
+      right.className = "author-right num-hero";
+      if (aiCnt > 0) {
+        const aiTag = document.createElement("span");
+        aiTag.className = "author-ai-tag";
+        aiTag.textContent = `AI ${fmt(aiCnt)}`;
+        right.appendChild(aiTag);
+      }
+      const cEl = document.createElement("span");
+      cEl.className = "author-count";
+      cEl.textContent = `${fmt(cnt)} 条`;
+      right.appendChild(cEl);
+      btn.appendChild(right);
+
+      btn.addEventListener("click", () => {
+        const kwInput = $("input-keyword");
+        if (!kwInput) return;
+        kwInput.value = a.name || "";
+        const clr = $("btn-keyword-clear");
+        if (clr) clr.hidden = !kwInput.value.trim();
+        scheduleRangeCheck();
+        const viewMain = $("view-main");
+        if (viewMain && typeof viewMain.scrollTo === "function") {
+          viewMain.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      });
+
+      grid.appendChild(btn);
+    });
+  }
+
   function renderCategoryDist(tree) {
     const sec = $("cat-dist-section");
     if (!sec) return;
     const aiNode = (tree && tree.ai) || { total: 0, groups: [] };
-    const otherNode = (tree && tree.other) || { total: 0, subs: [] };
+    const otherNode = (tree && tree.other) || { total: 0, subs: [], groups: [] };
     const pending = Number((tree && tree.pending) || 0);
     const aiTotal = Number(aiNode.total || 0);
     const otherTotal = Number(otherNode.total || 0);
     const grandTotal = aiTotal + otherTotal + pending;
     const aiGroups = Array.isArray(aiNode.groups) ? aiNode.groups : [];
     const otherSubs = Array.isArray(otherNode.subs) ? otherNode.subs : [];
+    const otherGroups = (Array.isArray(otherNode.groups) && otherNode.groups.length > 0)
+      ? otherNode.groups
+      : otherSubs.map((s) => ({ name: s.name, count: s.count, subs: [] }));
 
-    if (!tree || grandTotal <= 0 || (!aiGroups.length && !otherSubs.length)) {
+    renderAuthorRank(tree ? tree.authors : null);
+
+    if (!tree || grandTotal <= 0 || (!aiGroups.length && !otherGroups.length)) {
       sec.hidden = true;
       state.lastCatSig = "";
       return;
     }
     sec.hidden = false;
 
-    const expandedKey = Array.from(state.expandedAiCats).sort().join("|");
-    const sig = `${state.catTab}::${expandedKey}::${JSON.stringify(tree)}`;
+    const sig = `${state.catTab}::${JSON.stringify(tree)}`;
     if (sig === state.lastCatSig) return;
     state.lastCatSig = sig;
 
@@ -388,152 +638,25 @@
     body.textContent = "";
 
     const showAi = (state.catTab === "all" || state.catTab === "ai") && aiGroups.length > 0;
-    const showOther = (state.catTab === "all" || state.catTab === "other") && otherSubs.length > 0;
+    const showOther = (state.catTab === "all" || state.catTab === "other") && otherGroups.length > 0;
 
     if (showAi) {
-      const group = document.createElement("div");
-      group.className = "cat-group";
-      const head = document.createElement("div");
-      head.className = "cat-group-head";
-      const lbl = document.createElement("span");
-      lbl.className = "cat-group-label is-ai";
-      lbl.textContent = `AI 笔记 · ${fmt(aiTotal)} 条`;
-      const sub = document.createElement("span");
-      sub.className = "cat-group-sub num-hero";
-      sub.textContent = `占全库 ${pctText(aiTotal, grandTotal)} · 点击大类展开子类`;
-      head.appendChild(lbl);
-      head.appendChild(sub);
-      group.appendChild(head);
-
-      const grid = document.createElement("div");
-      grid.className = "cat-grid";
-      const maxAi = Math.max(1, ...aiGroups.map((g) => Number(g.count || 0)));
-      for (const g of aiGroups) {
-        const subs = Array.isArray(g.subs) ? g.subs : [];
-        const expandable = subs.length > 0;
-        const expanded = expandable && state.expandedAiCats.has(g.name);
-        const wrap = document.createElement("div");
-        wrap.className = "cat-row-wrap" + (expanded ? " is-expanded" : "");
-
-        const rowEl = document.createElement(expandable ? "button" : "div");
-        if (expandable) {
-          rowEl.type = "button";
-          rowEl.setAttribute("aria-expanded", String(expanded));
-          rowEl.addEventListener("click", () => {
-            if (state.expandedAiCats.has(g.name)) state.expandedAiCats.delete(g.name);
-            else state.expandedAiCats.add(g.name);
-            state.lastCatSig = "";
-            renderCategoryDist(tree);
-            syncHeight(false);
-          });
-        }
-        rowEl.className = "cat-row" + (expandable ? " is-clickable" : "");
-
-        const bar = document.createElement("span");
-        bar.className = "cat-bar is-ai";
-        bar.style.width = `${Math.max(4, Math.round((Number(g.count || 0) / maxAi) * 100))}%`;
-        rowEl.appendChild(bar);
-
-        const nameWrap = document.createElement("span");
-        nameWrap.className = "cat-name";
-        if (expandable) {
-          const caret = document.createElement("span");
-          caret.className = "cat-caret";
-          caret.textContent = "▸";
-          nameWrap.appendChild(caret);
-        }
-        const nt = document.createElement("span");
-        nt.textContent = g.name || "未分类";
-        nameWrap.appendChild(nt);
-        rowEl.appendChild(nameWrap);
-
-        const cntWrap = document.createElement("span");
-        cntWrap.className = "cat-count-wrap num-hero";
-        const cnt = document.createElement("span");
-        cnt.className = "cat-count";
-        cnt.textContent = fmt(g.count || 0);
-        const pct = document.createElement("span");
-        pct.className = "cat-pct";
-        pct.textContent = pctText(Number(g.count || 0), aiTotal);
-        cntWrap.appendChild(cnt);
-        cntWrap.appendChild(pct);
-        rowEl.appendChild(cntWrap);
-
-        wrap.appendChild(rowEl);
-
-        if (expanded) {
-          const chips = document.createElement("div");
-          chips.className = "cat-sub-chips";
-          for (const sc of subs) {
-            const chip = document.createElement("span");
-            chip.className = "cat-chip";
-            const cn = document.createElement("span");
-            cn.textContent = sc.name || "未分类";
-            const cv = document.createElement("span");
-            cv.className = "cat-chip-num num-hero";
-            cv.textContent = fmt(sc.count || 0);
-            chip.appendChild(cn);
-            chip.appendChild(cv);
-            chips.appendChild(chip);
-          }
-          wrap.appendChild(chips);
-        }
-        grid.appendChild(wrap);
-      }
-      group.appendChild(grid);
-      body.appendChild(group);
+      body.appendChild(renderCategoryGroupBlock({
+        title: "AI 笔记",
+        isAi: true,
+        total: aiTotal,
+        grandTotal,
+        groups: aiGroups,
+      }));
     }
-
     if (showOther) {
-      const group = document.createElement("div");
-      group.className = "cat-group";
-      const head = document.createElement("div");
-      head.className = "cat-group-head";
-      const lbl = document.createElement("span");
-      lbl.className = "cat-group-label";
-      lbl.textContent = `其他收藏 · ${fmt(otherTotal)} 条`;
-      const sub = document.createElement("span");
-      sub.className = "cat-group-sub num-hero";
-      sub.textContent = `占全库 ${pctText(otherTotal, grandTotal)}`;
-      head.appendChild(lbl);
-      head.appendChild(sub);
-      group.appendChild(head);
-
-      const grid = document.createElement("div");
-      grid.className = "cat-grid";
-      const maxO = Math.max(1, ...otherSubs.map((s) => Number(s.count || 0)));
-      for (const s of otherSubs) {
-        const wrap = document.createElement("div");
-        wrap.className = "cat-row-wrap";
-        const rowEl = document.createElement("div");
-        rowEl.className = "cat-row";
-        const bar = document.createElement("span");
-        bar.className = "cat-bar";
-        bar.style.width = `${Math.max(4, Math.round((Number(s.count || 0) / maxO) * 100))}%`;
-        rowEl.appendChild(bar);
-
-        const nameWrap = document.createElement("span");
-        nameWrap.className = "cat-name";
-        nameWrap.textContent = s.name || "未分类";
-        rowEl.appendChild(nameWrap);
-
-        const cntWrap = document.createElement("span");
-        cntWrap.className = "cat-count-wrap num-hero";
-        const cnt = document.createElement("span");
-        cnt.className = "cat-count";
-        cnt.textContent = fmt(s.count || 0);
-        const pct = document.createElement("span");
-        pct.className = "cat-pct";
-        pct.textContent = pctText(Number(s.count || 0), otherTotal);
-        cntWrap.appendChild(cnt);
-        cntWrap.appendChild(pct);
-        rowEl.appendChild(cntWrap);
-
-        wrap.appendChild(rowEl);
-        grid.appendChild(wrap);
-      }
-      group.appendChild(grid);
-      body.appendChild(group);
+      body.appendChild(renderCategoryGroupBlock({
+        title: "其他收藏",
+        isAi: false,
+        total: otherTotal,
+        grandTotal,
+        groups: otherGroups,
+      }));
     }
   }
 
